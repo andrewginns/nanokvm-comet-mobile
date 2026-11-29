@@ -1760,7 +1760,7 @@ private fun ConsoleBody(
                             color = consoleColors.onSurfaceMuted,
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        if (session.connection != ConnectionState.Reconnecting) {
+                        if (session.connection != ConnectionState.Reconnecting || session.status == ConsoleMessage.NoHdmiSignal) {
                             Text(
                                 session.status?.displayText()
                                     ?: stringResource(R.string.console_waiting_for_video),
