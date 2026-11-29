@@ -155,7 +155,6 @@ class MediaCodecH264Renderer(
             Triple(detached, generation, completion)
         }
         oldRun?.inputs?.clear()
-        oldRun?.bootstrap?.clear()
         if (oldRun != null && releaseCompletion != null) {
             releaseAsynchronously(oldRun, releaseCompletion)
         }
