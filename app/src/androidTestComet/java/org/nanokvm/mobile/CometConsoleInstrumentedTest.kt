@@ -2,20 +2,30 @@ package org.nanokvm.mobile
 
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
+import android.view.PixelCopy
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -42,10 +52,18 @@ class CometConsoleInstrumentedTest {
 
     @Test fun signInRenderPointLoseHdmiAndExpire() {
         val app = ui.activity.application as NanoKvmApplication
+        if (android.os.Build.VERSION.SDK_INT >= 37) {
+            InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                app.packageName, android.Manifest.permission.ACCESS_LOCAL_NETWORK,
+            )
+        }
         val repository = app.container.profileRepository
         val leaf = HeldCertificate.Builder().commonName("localhost").build()
         val tls = HandshakeCertificates.Builder().heldCertificate(leaf).build()
         val control = AtomicReference<WebSocket>()
+        val holdRetryMedia = AtomicBoolean()
+        val pendingRetryMedia = AtomicReference<WebSocket>()
+        val streams = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val expire = AtomicBoolean()
         val frames = CopyOnWriteArrayList<String>()
         val unexpected = CopyOnWriteArrayList<String>()
@@ -62,8 +80,10 @@ class CometConsoleInstrumentedTest {
             private var streaming = false
 
             override fun onOpen(webSocket: WebSocket, response: Response) {
-                if (media) webSocket.send("""{"event_type":"media","event":{"video":{"h264":{}}}}""")
-                else {
+                if (media) {
+                    if (holdRetryMedia.compareAndSet(true, false)) pendingRetryMedia.set(webSocket)
+                    else advertiseH264(webSocket)
+                } else {
                     control.set(webSocket)
                     if (mouseOutputStarted.count == 0L) replacementControl.countDown()
                     webSocket.send("""{"event_type":"streamer","event":{"streamer":{"hdmi":{"signal":false}}}}""")
@@ -74,7 +94,8 @@ class CometConsoleInstrumentedTest {
                 if (media && text == CometMedia.START_H264) {
                     streaming = true
                     startedStreams.incrementAndGet()
-                    webSocket.send(picture)
+                    // The RM1 streams continuously. Some AVC decoders buffer several pictures before output.
+                    streams.launch { while (webSocket.send(picture)) delay(100) }
                 } else unexpected.add("Unexpected socket text")
             }
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -174,9 +195,19 @@ class CometConsoleInstrumentedTest {
                 originalControl.close(1001, "fixture interruption")
                 waitText("Retry")
                 holdNextMouseOutput.set(true)
+                holdRetryMedia.set(true)
                 ui.onNodeWithTag("retry-connection-action").performClick()
-                ui.waitUntil(15_000) { control.get() !== originalControl && startedStreams.get() == 2 }
-                assertTrue("Retry must select its mouse output", mouseOutputStarted.await(5, TimeUnit.SECONDS))
+                ui.waitUntil(10_000) { pendingRetryMedia.get() != null }
+                control.get().send("""{"event_type":"streamer","event":{"streamer":{"hdmi":{"signal":false}}}}""")
+                waitText("No HDMI signal", substring = true)
+                ui.onNodeWithTag("stop-reconnect-action").assertIsDisplayed()
+                control.get().send("""{"event_type":"streamer","event":{"streamer":{"hdmi":{"signal":true}}}}""")
+                ui.waitUntil(5000) { ui.onAllNodesWithText("No HDMI signal", substring = true).fetchSemanticsNodes().isEmpty() }
+                ui.onNodeWithTag("stop-reconnect-action").assertIsDisplayed()
+                advertiseH264(pendingRetryMedia.get())
+                ui.waitUntil(15_000) {
+                    control.get() !== originalControl && startedStreams.get() == 2 && mouseOutputStarted.count == 0L
+                }
                 val oldControl = control.get()
                 ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
                 ui.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
@@ -217,6 +248,7 @@ class CometConsoleInstrumentedTest {
                 waitText("login expired", substring = true)
                 assertTrue(unexpected.toString(), unexpected.isEmpty())
             } finally {
+                streams.cancel()
                 finishMouseOutput.countDown()
                 try {
                     ui.activityRule.scenario.close()
@@ -225,6 +257,10 @@ class CometConsoleInstrumentedTest {
                 }
             }
         }
+    }
+
+    private fun advertiseH264(socket: WebSocket) {
+        check(socket.send("""{"event_type":"media","event":{"video":{"h264":{}}}}"""))
     }
 
     private fun commitWithKeyboard(text: String) {
@@ -237,13 +273,26 @@ class CometConsoleInstrumentedTest {
     }
 
     private fun waitForGreenPicture() {
-        ui.waitUntil(30_000) {
-            ui.runOnIdle {
-                val bitmap = findTexture(ui.activity.window.decorView)?.getBitmap(1, 1)
-                val color = bitmap?.getPixel(0, 0) ?: 0
-                bitmap?.recycle()
+        val pixel = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        try {
+            ui.waitUntil(30_000) {
+                val copy = ui.runOnIdle {
+                    val window = ui.activity.window
+                    val view = findTexture(window.decorView) ?: return@runOnIdle null
+                    if (!view.isAvailable || view.width == 0 || view.height == 0) return@runOnIdle null
+                    // Sample a displayed pixel. Scaling the whole letterboxed view mixes in its black bars.
+                    val origin = IntArray(2).also(view::getLocationInWindow)
+                    val x = origin[0] + view.width / 2
+                    val y = origin[1] + view.height / 2
+                    CompletableFuture<Int>().also { done ->
+                        PixelCopy.request(window, Rect(x, y, x + 1, y + 1), pixel, { done.complete(it) }, view.handler)
+                    }
+                }
+                val color = if (copy?.get(5, TimeUnit.SECONDS) == PixelCopy.SUCCESS) pixel.getPixel(0, 0) else 0
                 Color.green(color) > 150 && Color.red(color) < 80 && Color.blue(color) < 80
             }
+        } finally {
+            pixel.recycle()
         }
     }
 

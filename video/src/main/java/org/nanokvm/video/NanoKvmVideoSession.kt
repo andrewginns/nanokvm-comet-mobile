@@ -135,7 +135,7 @@ class NanoKvmVideoSession(
     private var h264Source: DirectH264WebSocketSource? = null
     private var mjpegAttempt: MjpegAttempt? = null
     private var renderer: MediaCodecH264Renderer? = null
-    private var pendingH264Release = CompletableFuture.completedFuture(Unit)
+    private var decoderReleased = CompletableFuture.completedFuture(Unit)
     private var webRtcWatchdog: ScheduledFuture<*>? = null
     private var h264Watchdog: ScheduledFuture<*>? = null
     private var mjpegWatchdog: ScheduledFuture<*>? = null
@@ -156,32 +156,19 @@ class NanoKvmVideoSession(
         require(config.preference != NanoKvmVideoPreference.MJPEG) {
             "Use startMjpeg when no decoder Surface is required"
         }
-        val decoderReleased = stopInternal(notify = false)
-        val run = synchronized(stateLock) {
-            generation++
-            generation
-        }
-        decoderReleased.whenComplete { _, _ ->
-            if (isCurrent(run)) {
-                when (config.preference.transportChain().first()) {
-                    NanoKvmVideoTransport.WEBRTC -> startWebRtc(run, surface, config)
-                    NanoKvmVideoTransport.H264 -> startH264(run, surface, config)
-                    NanoKvmVideoTransport.MJPEG -> error("MJPEG does not use a decoder Surface")
-                }
+        val (run, released) = stopInternal(notify = false)
+        afterDecoderRelease(run, released) {
+            when (config.preference.transportChain().first()) {
+                NanoKvmVideoTransport.WEBRTC -> startWebRtc(run, surface, config)
+                NanoKvmVideoTransport.H264 -> startH264(run, surface, config)
+                NanoKvmVideoTransport.MJPEG -> error("MJPEG does not use a decoder Surface")
             }
         }
     }
 
     fun startMjpeg(config: NanoKvmVideoConfig = NanoKvmVideoConfig(NanoKvmVideoPreference.MJPEG)) {
-        val decoderReleased = stopInternal(notify = false)
-        val normalized = config.copy(preference = NanoKvmVideoPreference.MJPEG)
-        val run = synchronized(stateLock) {
-            generation++
-            generation
-        }
-        decoderReleased.whenComplete { _, _ ->
-            if (isCurrent(run)) startMjpeg(run, normalized)
-        }
+        val (run, released) = stopInternal(notify = false)
+        afterDecoderRelease(run, released) { startMjpeg(run, config.copy(preference = NanoKvmVideoPreference.MJPEG)) }
     }
 
     fun stop() {
@@ -190,9 +177,8 @@ class NanoKvmVideoSession(
 
     /** Stops all transports and completes after the decoder releases its native Surface reference. */
     fun closeAndAwaitDecoderRelease(): CompletableFuture<Unit> {
-        val decoderReleased = stopInternal(notify = true)
-        watchdogExecutor.shutdownNow()
-        return decoderReleased
+        val (_, released) = stopInternal(notify = true, closing = true)
+        return released.thenApply { it }
     }
 
     override fun close() {
@@ -406,10 +392,6 @@ class NanoKvmVideoSession(
             baseUrl,
             token,
             object : DirectH264SourceListener {
-                override fun onConnecting() {
-                    notifyH264Status(run, NanoKvmVideoStatus.Connecting(NanoKvmVideoTransport.H264))
-                }
-
                 override fun onOpen() {
                     // A successful handshake is not proof of usable video. Streaming is reported
                     // only after MediaCodec renders the first access unit.
@@ -457,9 +439,12 @@ class NanoKvmVideoSession(
                 "H.264 stream did not render a first frame",
                 retrySurface = surface.takeIf { retryOnFirstFrameTimeout },
             )
+            createdRenderer.start(surface, config.decoder)
         }
-        createdRenderer.start(surface, config.decoder)
-        createdSource.start()
+        notifyH264Status(run, NanoKvmVideoStatus.Connecting(NanoKvmVideoTransport.H264))
+        synchronized(stateLock) {
+            if (h264Source === createdSource) createdSource.start()
+        }
     }
 
     private fun onH264FrameRendered(run: Long, config: NanoKvmVideoConfig, timestampUs: Long) {
@@ -488,10 +473,9 @@ class NanoKvmVideoSession(
         retrySurface: Surface? = null,
     ) {
         val oldSource: DirectH264WebSocketSource?
-        val decoderReleased: CompletableFuture<Unit>
         val startupRetrySurface = retrySurface?.takeIf { reason == NanoKvmVideoFailureReason.FirstFrameTimeout }
         val nextRun: Long
-        synchronized(stateLock) {
+        val (oldRenderer, released) = synchronized(stateLock) {
             if (
                 generation != run ||
                 h264FailureClaimed ||
@@ -506,34 +490,31 @@ class NanoKvmVideoSession(
             // Give the retry a new generation so late callbacks from the first socket or
             // decoder cannot publish video or end the replacement attempt.
             nextRun = if (startupRetrySurface != null) ++generation else run
-            decoderReleased = renderer?.stopAndAwaitRelease() ?: pendingH264Release
-            pendingH264Release = decoderReleased
-            renderer = null
+            detachRendererLocked()
         }
         oldSource?.stop()
+        releaseRenderer(oldRenderer, released)
         if (expectedWatchdogEpoch != null) {
             dispatchForGeneration(nextRun) { listener.onVideoStalled(NanoKvmVideoTransport.H264) }
         }
 
         if (startupRetrySurface != null) {
-            decoderReleased.whenComplete { _, _ ->
-                if (isCurrent(nextRun)) {
-                    if (startupRetrySurface.isValid) {
-                        val retryConfig = config.copy(
-                            h264FirstFrameTimeoutMillis = minOf(
-                                config.h264FirstFrameTimeoutMillis,
-                                AUTO_H264_RETRY_TIMEOUT_MILLIS,
-                            ),
-                        )
-                        startH264(nextRun, startupRetrySurface, retryConfig, retryOnFirstFrameTimeout = false)
-                    } else {
-                        notifyStatus(
-                            nextRun,
-                            NanoKvmVideoStatus.Error(
-                                NanoKvmVideoTransport.H264, cause, NanoKvmVideoFailureReason.Decoder,
-                            ),
-                        )
-                    }
+            afterDecoderRelease(nextRun, released) {
+                if (startupRetrySurface.isValid) {
+                    val retryConfig = config.copy(
+                        h264FirstFrameTimeoutMillis = minOf(
+                            config.h264FirstFrameTimeoutMillis,
+                            AUTO_H264_RETRY_TIMEOUT_MILLIS,
+                        ),
+                    )
+                    startH264(nextRun, startupRetrySurface, retryConfig, retryOnFirstFrameTimeout = false)
+                } else {
+                    notifyStatus(
+                        nextRun,
+                        NanoKvmVideoStatus.Error(
+                            NanoKvmVideoTransport.H264, cause, NanoKvmVideoFailureReason.Decoder,
+                        ),
+                    )
                 }
             }
             return
@@ -553,9 +534,7 @@ class NanoKvmVideoSession(
                     reason = reason,
                 ),
             )
-            decoderReleased.whenComplete { _, _ ->
-                if (isCurrent(run)) startMjpeg(run, config)
-            }
+            afterDecoderRelease(run, released) { startMjpeg(run, config) }
         } else {
             // A MediaCodec in its error state must not keep receiving frames. Reconnect is an
             // explicit fresh decoder/session attempt for the H.264-only preference.
@@ -610,9 +589,10 @@ class NanoKvmVideoSession(
                 "MJPEG stream did not render a first frame",
             )
         }
-        created.reader.start()
-        // Stop may have detached the attempt before its reader finished starting.
-        if (!isMjpegActive(created)) created.close()
+        notifyMjpegStatus(created, NanoKvmVideoStatus.Connecting(NanoKvmVideoTransport.MJPEG))
+        synchronized(stateLock) {
+            if (mjpegAttempt === created) created.reader.start()
+        }
     }
 
     private fun onMjpegFrameRendered(attempt: MjpegAttempt) {
@@ -685,39 +665,66 @@ class NanoKvmVideoSession(
         mjpegWatchdog = null
     }
 
-    private fun stopInternal(notify: Boolean): CompletableFuture<Unit> {
+    // Called with stateLock held. Empty slots keep the outstanding release visible to later callers.
+    private fun detachRendererLocked(): Pair<MediaCodecH264Renderer?, CompletableFuture<Unit>> {
+        val detached = renderer
+        if (detached != null) {
+            renderer = null
+            decoderReleased = CompletableFuture()
+        }
+        return detached to decoderReleased
+    }
+
+    private fun releaseRenderer(detached: MediaCodecH264Renderer?, released: CompletableFuture<Unit>) {
+        if (detached == null) return
+        try {
+            detached.stopAndAwaitRelease().whenComplete { _, error ->
+                if (error == null) released.complete(Unit) else released.completeExceptionally(error)
+            }
+        } catch (error: Throwable) {
+            released.completeExceptionally(error)
+        }
+    }
+
+    private fun afterDecoderRelease(run: Long, released: CompletableFuture<Unit>, start: () -> Unit) {
+        released.whenComplete { _, error ->
+            if (isCurrent(run)) {
+                if (error == null) start()
+                else notifyStatus(run, NanoKvmVideoStatus.Error(NanoKvmVideoTransport.H264, error, NanoKvmVideoFailureReason.Decoder))
+            }
+        }
+    }
+
+    private fun stopInternal(notify: Boolean, closing: Boolean = false): Pair<Long, CompletableFuture<Unit>> {
         val oldWebRtc: NanoKvmWebRtcSource?
         val oldH264: DirectH264WebSocketSource?
         val oldMjpeg: MjpegAttempt?
-        val oldRenderer: MediaCodecH264Renderer?
-        val pendingRelease: CompletableFuture<Unit>
-        val stoppedRun = synchronized(stateLock) {
-            generation++
+        val stoppedRun: Long
+        val (oldRenderer, released) = synchronized(stateLock) {
+            if (closing) watchdogExecutor.shutdownNow()
+            check(notify || !watchdogExecutor.isShutdown) { "Video session is closed" }
+            stoppedRun = ++generation
             cancelWebRtcWatchdogLocked()
             cancelH264WatchdogLocked()
             cancelMjpegWatchdogLocked()
             oldWebRtc = webRtcSource
             oldH264 = h264Source
             oldMjpeg = mjpegAttempt
-            oldRenderer = renderer
-            pendingRelease = pendingH264Release
             webRtcSource = null
             h264Source = null
             mjpegAttempt = null
-            renderer = null
             webRtcHasRendered = false
             webRtcFailureClaimed = false
             h264HasRendered = false
             h264FailureClaimed = false
-            generation
+            detachRendererLocked()
         }
         oldWebRtc?.close()
         oldH264?.stop()
         oldMjpeg?.close()
-        val decoderReleased = oldRenderer?.stopAndAwaitRelease()
-            ?.thenCombine(pendingRelease) { _, _ -> Unit } ?: pendingRelease
+        releaseRenderer(oldRenderer, released)
         if (notify) notifyStatus(stoppedRun, NanoKvmVideoStatus.Stopped)
-        return decoderReleased
+        return stoppedRun to released
     }
 
     private fun isCurrent(run: Long): Boolean = synchronized(stateLock) { generation == run }
@@ -792,10 +799,6 @@ class NanoKvmVideoSession(
             deliver = ::deliver,
             discard = ::recycle,
         )
-
-        override fun onConnecting() {
-            notifyMjpegStatus(this, NanoKvmVideoStatus.Connecting(NanoKvmVideoTransport.MJPEG))
-        }
 
         override fun onJpegFrame(jpeg: ByteArray) {
             if (!isMjpegActive(this)) return

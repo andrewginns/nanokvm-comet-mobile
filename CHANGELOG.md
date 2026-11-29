@@ -7,6 +7,16 @@ production release unless it explicitly says so.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.22 (32)
+
+- When Auto retries H.264 or switches to MJPEG, wait for the previous decoder to release the display surface. Closing the console cancels a pending fallback.
+
+### Comet Mobile 0.1.4 (5)
+
+- Keep Stop available during a reconnect if HDMI drops or returns before H.264 negotiation finishes.
+- Select an AVC decoder that supports the reported resolution. When HDMI returns with a new resolution in the same update, restart the decoder once.
+- Wait for retired decoders when closing the console, including decoders detached by a surface change.
+
 ### NanoKVM Mobile 0.3.21 (31)
 
 - Build the existing adaptive console and NanoKVM appliance controls from the shared Android project. The dedicated phone-test app reports 0.3.21-dev.

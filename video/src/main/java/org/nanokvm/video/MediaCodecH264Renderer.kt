@@ -1,6 +1,7 @@
 package org.nanokvm.video
 
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.os.Handler
 import android.os.HandlerThread
@@ -137,8 +138,9 @@ class MediaCodecH264Renderer(
         stopAndAwaitRelease()
     }
 
-    /** Detaches immediately and completes after this generation releases its MediaCodec. */
+    /** Detaches immediately and waits for every decoder retired through this call. */
     fun stopAndAwaitRelease(): CompletableFuture<Unit> {
+        val allReleased: CompletableFuture<Unit>
         val (oldRun, stoppedGeneration, releaseCompletion) = synchronized(stateLock) {
             generation++
             val detached = activeRun.also { activeRun = null }
@@ -149,16 +151,18 @@ class MediaCodecH264Renderer(
             } else {
                 null
             }
+            allReleased = releaseBarrier
             Triple(detached, generation, completion)
         }
         oldRun?.inputs?.clear()
+        oldRun?.bootstrap?.clear()
         if (oldRun != null && releaseCompletion != null) {
             releaseAsynchronously(oldRun, releaseCompletion)
         }
         dispatchForGeneration(stoppedGeneration) {
             listener.onStatusChanged(H264RendererStatus.Stopped)
         }
-        return releaseCompletion ?: CompletableFuture.completedFuture(Unit)
+        return allReleased.thenApply { it }
     }
 
     override fun close() {
@@ -168,9 +172,6 @@ class MediaCodecH264Renderer(
     private fun configure(run: DecoderRun, surface: Surface, config: H264DecoderConfig) {
         if (!isActive(run)) return
         try {
-            val created = MediaCodec.createDecoderByType(MIME_TYPE)
-            run.codec = created
-            created.setCallback(DecoderCallback(run), run.handler)
             val format = MediaFormat.createVideoFormat(
                 MIME_TYPE,
                 config.expectedWidth,
@@ -178,6 +179,11 @@ class MediaCodecH264Renderer(
             ).apply {
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, config.maxInputSizeBytes)
             }
+            val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
+                ?: error("No AVC decoder supports ${config.expectedWidth}x${config.expectedHeight}")
+            val created = MediaCodec.createByCodecName(name)
+            run.codec = created
+            created.setCallback(DecoderCallback(run), run.handler)
             created.configure(format, surface, null, 0)
             created.setOnFrameRenderedListener(
                 MediaCodec.OnFrameRenderedListener { codec, presentationTimeUs, _ ->
@@ -189,7 +195,7 @@ class MediaCodecH264Renderer(
             created.start()
             dispatchForRun(run) { listener.onStatusChanged(H264RendererStatus.WaitingForKeyFrame) }
         } catch (error: Throwable) {
-            releaseCodec(run)
+            runCatching { releaseCodec(run) }.onFailure(error::addSuppressed)
             failRun(run, error)
         }
     }
@@ -263,13 +269,10 @@ class MediaCodecH264Renderer(
     }
 
     private fun releaseAsynchronously(run: DecoderRun, completion: CompletableFuture<Unit>) {
-        val release = {
-            try {
-                releaseCodec(run)
-            } finally {
-                run.thread.quitSafely()
-                completion.complete(Unit)
-            }
+        val release: () -> Unit = {
+            val result = runCatching { releaseCodec(run) }
+            run.thread.quitSafely()
+            result.fold(completion::complete, completion::completeExceptionally)
         }
         if (Looper.myLooper() == run.thread.looper) {
             release()
@@ -284,12 +287,11 @@ class MediaCodecH264Renderer(
 
     private fun releaseCodec(run: DecoderRun) {
         run.availableInputIndexes.clear()
-        val current = run.codec
+        val current = run.codec ?: return
+        // A codec in its error state can reject stop. It must still release its Surface.
+        runCatching { current.stop() }
+        current.release()
         run.codec = null
-        if (current != null) {
-            runCatching { current.stop() }
-            runCatching { current.release() }
-        }
     }
 
     private fun dispatchForRun(run: DecoderRun, block: () -> Unit) {

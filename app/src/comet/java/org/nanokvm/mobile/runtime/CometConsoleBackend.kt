@@ -272,25 +272,30 @@ internal class CometConsoleBackend : ConsoleBackend {
         val width = (size?.get("width") as? JsonPrimitive)?.intOrNull
         val height = (size?.get("height") as? JsonPrimitive)?.intOrNull
         val old = state.value
-        if (width != null && height != null && width in 1..8192 && height in 1..8192 &&
-            (old.remoteWidth != width || old.remoteHeight != height)) {
-            state.value = old.copy(remoteWidth = width, remoteHeight = height)
-            startDecoder()
-        }
-        if (old.status == ConsoleMessage.NoHdmiSignal && (hdmiSignal ?: sourceOnline) == true) startDecoder()
+        val sizeChanged = width != null && height != null && width in 1..8192 && height in 1..8192 &&
+            (old.remoteWidth != width || old.remoteHeight != height)
+        val signalRestored = old.status == ConsoleMessage.NoHdmiSignal && (hdmiSignal ?: sourceOnline) == true
+        if (sizeChanged) state.value = old.copy(remoteWidth = width, remoteHeight = height)
+        if (sizeChanged || signalRestored) startDecoder()
         updateStreamStatus()
     }
 
     private fun updateStreamStatus() {
+        val noSignal = (hdmiSignal ?: sourceOnline) == false
         state.update { current ->
-            when {
-                (hdmiSignal ?: sourceOnline) == false ->
-                    current.copy(connection = ConnectionState.Degraded, status = ConsoleMessage.NoHdmiSignal)
-                negotiated -> current.copy(connection = ConnectionState.Connected, status = ConsoleMessage.ConnectedToNanoKvm)
-                current.status == ConsoleMessage.NoHdmiSignal ->
-                    current.copy(connection = ConnectionState.Connecting, status = ConsoleMessage.ConnectingVideo(VideoTransportDescriptor.DirectH264))
-                else -> current
-            }
+            current.copy(
+                connection = when {
+                    !negotiated && current.connection == ConnectionState.Reconnecting -> ConnectionState.Reconnecting
+                    noSignal -> ConnectionState.Degraded
+                    negotiated -> ConnectionState.Connected
+                    else -> ConnectionState.Connecting
+                },
+                status = when {
+                    noSignal -> ConsoleMessage.NoHdmiSignal
+                    negotiated -> ConsoleMessage.ConnectedToNanoKvm
+                    else -> ConsoleMessage.ConnectingVideo(VideoTransportDescriptor.DirectH264)
+                },
+            )
         }
     }
 
