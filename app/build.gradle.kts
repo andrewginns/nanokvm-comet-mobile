@@ -644,7 +644,7 @@ android {
             buildConfigField(
                 "String",
                 "SOURCE_URL",
-                "\"https://github.com/andrewginns/nanokvm-mobile/tree/main\"",
+                "\"https://github.com/andrewginns/nanokvm-comet-mobile/tree/main\"",
             )
         }
         release {
@@ -663,7 +663,7 @@ android {
             buildConfigField(
                 "String",
                 "SOURCE_URL",
-                "\"https://github.com/andrewginns/nanokvm-mobile/tree/main\"",
+                "\"https://github.com/andrewginns/nanokvm-comet-mobile/tree/v${project.version}\"",
             )
         }
         create("benchmark") {
@@ -675,7 +675,7 @@ android {
             buildConfigField(
                 "String",
                 "SOURCE_URL",
-                "\"https://github.com/andrewginns/nanokvm-mobile/tree/main\"",
+                "\"https://github.com/andrewginns/nanokvm-comet-mobile/tree/main\"",
             )
         }
     }
@@ -775,14 +775,14 @@ tasks.register<VerifyReleaseProfiles>("verifyReleaseProfiles") {
 val rawCycloneDxSbom = layout.buildDirectory.file("reports/cyclonedx/$releaseTarget/raw.cdx.json")
 val releaseVersionForSbom = project.version.toString()
 val releaseVcsUrlForSbom =
-    "https://github.com/andrewginns/nanokvm-mobile/tree/$releaseTag"
+    "https://github.com/andrewginns/nanokvm-comet-mobile/tree/v$releaseVersionForSbom"
 val webRtcVersionForSbom = libs.versions.webrtc.get()
 val webRtcVcsUrlForSbom =
     "https://github.com/webrtc-sdk/android/tree/v$webRtcVersionForSbom"
 val bundledWebRtcNoticeRepositoryPath =
     "app/src/main/assets/open_source_licenses/WEBRTC.md"
 val bundledWebRtcNoticeUrlForSbom =
-    "https://github.com/andrewginns/nanokvm-mobile/blob/$releaseTag/" +
+    "https://github.com/andrewginns/nanokvm-comet-mobile/blob/v$releaseVersionForSbom/" +
         bundledWebRtcNoticeRepositoryPath
 val upstreamWebRtcNoticeUrlForSbom =
     "https://github.com/webrtc-sdk/android/blob/v$webRtcVersionForSbom/Licenses/WEBRTC.md"

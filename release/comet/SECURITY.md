@@ -1,6 +1,6 @@
 # Comet Mobile security
 
-The first console targets stock GL-RM1 firmware 1.10.3 release1. Physical acceptance and distribution signing are pending. Report issues privately through the [Comet repository](https://github.com/andrewginns/comet-kvm-mobile/security/advisories/new).
+Comet Mobile's first production release targets the original GL-RM1 on stock firmware 1.10.3 release1. Its signed APK, checksum and certificate record are published with the release. Report vulnerabilities through the shared repository's private reporting form. [Comet release](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.3) · [Report a vulnerability](https://github.com/andrewginns/nanokvm-comet-mobile/security/advisories/new)
 
 Each profile selects one HTTPS origin. Compare the leaf SHA-256 fingerprint through an independent trusted channel on first use and after a change. The transport verifies the reviewed certificate and its validity dates on login and on both WebSocket connections. The explicit pin permits an appliance with a localhost-only certificate to be reached at its approved IP or VPN name. Redirects and automatic replay of HTTP requests are disabled.
 
