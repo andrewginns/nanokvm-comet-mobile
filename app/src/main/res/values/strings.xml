@@ -13,6 +13,8 @@
     <string name="notice_scroll_sensitivity_save_failed">Scroll sensitivity could not be saved.</string>
     <string name="notice_theme_preference_save_failed">Theme preference could not be saved.</string>
     <string name="notice_device_colour_preference_save_failed">Device colour preference could not be saved.</string>
+    <string name="notice_reconnect_preference_save_failed">Could not save the reconnect setting.</string>
+    <string name="notice_last_connection_save_failed">Could not remember this connection for the next launch.</string>
     <string name="notice_mjpeg_detection_preference_save_failed">MJPEG frame-detection preference could not be saved on this device.</string>
     <string name="notice_profile_save_failed">The connection was not saved; local storage remains recoverable.</string>
     <string name="notice_certificate_decision_update_failed">The saved certificate decision was not changed; local storage remains recoverable.</string>
@@ -52,8 +54,9 @@
 
     <string name="profiles_connections_section">Connections</string>
     <string name="profiles_about_content_description">About and open-source licence</string>
-    <string name="appearance_content_description">Appearance</string>
-    <string name="appearance_title">Appearance</string>
+    <string name="app_settings">Settings</string>
+    <string name="reconnect_on_launch">Reconnect on launch</string>
+    <string name="reconnect_on_launch_description">Automatically connect to the last device you signed in to.</string>
     <string name="appearance_theme_section">Theme</string>
     <string name="appearance_theme_system">Follow system</string>
     <string name="appearance_theme_light">Light</string>

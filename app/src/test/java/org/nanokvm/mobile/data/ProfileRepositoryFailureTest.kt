@@ -13,6 +13,41 @@ import org.junit.Test
 
 class ProfileRepositoryFailureTest {
     @Test
+    fun `remembered connection follows its saved ID and is cleared on delete or reset`() = runTest {
+        val store = FakePreferencesDataStore()
+        val repository = ProfileRepository(store)
+        val rack = HostProfile.Default.copy(id = "rack")
+        val desk = HostProfile.Default.copy(id = "desk")
+        repository.upsert(rack)
+        repository.upsert(desk)
+        repository.recordConnectedProfile(desk.id)
+        repository.setReconnectOnLaunch(true)
+        val renamed = desk.copy(name = "Renamed desk")
+        repository.upsert(renamed)
+        repository.delete(rack.id)
+        val reloaded = ProfileRepository(store)
+        assertEquals(
+            ProfileCatalogState.Ready(
+                listOf(renamed), reconnectOnLaunch = true, lastConnectedProfileId = desk.id,
+            ),
+            reloaded.profiles.first(),
+        )
+
+        reloaded.delete(desk.id)
+        reloaded.recordConnectedProfile(desk.id)
+        assertEquals(
+            ProfileCatalogState.Ready(emptyList(), reconnectOnLaunch = true), reloaded.profiles.first(),
+        )
+        reloaded.upsert(rack)
+        reloaded.recordConnectedProfile(rack.id)
+        reloaded.reset()
+        reloaded.upsert(rack)
+        assertEquals(
+            ProfileCatalogState.Ready(listOf(rack), reconnectOnLaunch = true), reloaded.profiles.first(),
+        )
+    }
+
+    @Test
     fun `a transient read failure is unavailable without replacing data and a retry recovers`() =
         runTest {
             var collections = 0

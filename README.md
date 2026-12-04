@@ -45,6 +45,8 @@ You can install both apps side by side. Each has its own Android package, signin
 
 Saving a password is optional in both apps and requires Android biometrics or the device screen lock. Each app asks you to review a changed certificate before connecting again.
 
+To reconnect to your last successful connection when you open either app, enable **Reconnect on launch** in Settings on the connections screen.
+
 ## Screenshots
 
 These captures use the published Android apps and synthetic remote displays. Select a thumbnail to see the full-size interface.

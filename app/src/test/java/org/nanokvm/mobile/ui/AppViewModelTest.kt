@@ -136,6 +136,149 @@ class AppViewModelTest {
     }
 
     @Test
+    fun freshLaunchReconnectsToLastSuccessfulProfileThroughNormalUnlockOnce() = runTest(dispatcher) {
+        val other = HostProfile.Default
+        val last = other.copy(id = "rack", name = "Rack KVM")
+        val repository = FakeProfilesRepository(ProfileCatalogState.Ready(listOf(other, last)))
+        val manualBackend = FakeConsoleBackend()
+        val first = viewModel(
+            repository, FakeSavedCredentials(), manualBackend, freshLauncherLaunch = true,
+        )
+        advanceUntilIdle()
+        connectConsole(first, last)
+        first.disconnect()
+        advanceUntilIdle()
+        manualBackend.connectHandler = { ConnectOutcome.Failed(ConnectionFailure.Unexpected) }
+        first.connect(other, "wrong".toCharArray())
+        advanceUntilIdle()
+        first.cancelToProfiles()
+        first.setReconnectOnLaunch(true)
+        advanceUntilIdle()
+        assertEquals(AppScreen.Profiles, first.state.value.screen)
+        assertNull(first.state.value.passwordEntryProfile)
+
+        val backend = FakeConsoleBackend()
+        val results = MutableSharedFlow<CredentialPromptResult>()
+        val launch = viewModel(
+            repository, FakeSavedCredentials(mutableSetOf(last.id)), backend, results,
+            freshLauncherLaunch = true,
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("preflight"), backend.events)
+        val unlock = checkNotNull(launch.state.value.credentialPrompt)
+        assertEquals(CredentialPromptKind.Unlock, unlock.kind)
+        assertEquals(last.name, unlock.profileName)
+        results.emit(CredentialPromptResult.Authenticated(unlock.id))
+        advanceUntilIdle()
+        assertEquals(AppScreen.Console(last), launch.state.value.screen)
+
+        launch.disconnect()
+        launch.setForeground(false)
+        launch.setForeground(true)
+        advanceUntilIdle()
+        assertEquals(AppScreen.Profiles, launch.state.value.screen)
+        assertEquals(listOf("preflight", "connect", "disconnect"), backend.events)
+    }
+
+    @Test
+    fun launchWaitsForForegroundAndPasswordEntryCanBeCancelledBackToTheList() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val repository = FakeProfilesRepository(
+            ProfileCatalogState.Ready(
+                listOf(profile), reconnectOnLaunch = true, lastConnectedProfileId = profile.id,
+            ),
+        )
+        val backend = FakeConsoleBackend()
+        val launch = viewModel(
+            repository, FakeSavedCredentials(), backend,
+            freshLauncherLaunch = true,
+            startInForeground = false,
+        )
+        advanceUntilIdle()
+        assertTrue(backend.events.isEmpty())
+        launch.setForeground(true)
+        advanceUntilIdle()
+        assertEquals(profile, launch.state.value.passwordEntryProfile)
+        launch.dismissPasswordEntry()
+        launch.setReconnectOnLaunch(false)
+        advanceUntilIdle()
+        assertFalse(launch.state.value.reconnectOnLaunch)
+        launch.setReconnectOnLaunch(true)
+        launch.setForeground(true)
+        advanceUntilIdle()
+        assertNull(launch.state.value.passwordEntryProfile)
+        assertEquals(AppScreen.Profiles, launch.state.value.screen)
+        assertEquals(listOf("preflight"), backend.events)
+    }
+
+    @Test
+    fun failureToRememberAConnectionStillOpensTheAuthenticatedConsole() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val repository = FakeProfilesRepository(
+            ProfileCatalogState.Ready(listOf(profile)),
+            recordFailure = IOException("storage unavailable"),
+        )
+        val viewModel = viewModel(repository, FakeSavedCredentials(), FakeConsoleBackend())
+        advanceUntilIdle()
+        connectConsole(viewModel, profile)
+        assertSameNotice(
+            AppNotice.Simple(SimpleNotice.LastConnectionSaveFailed),
+            viewModel.state.value.pendingAppNotices.single().content,
+        )
+    }
+
+    @Test
+    fun disabledMissingOrUnreadableLaunchTargetKeepsTheConnectionList() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val catalog = ProfileCatalogState.Ready(listOf(profile), lastConnectedProfileId = profile.id)
+        val catalogs = listOf(
+            catalog,
+            catalog.copy(reconnectOnLaunch = true, lastConnectedProfileId = null),
+            catalog.copy(reconnectOnLaunch = true, lastConnectedProfileId = "deleted"),
+            ProfileCatalogState.Unavailable,
+            ProfileCatalogState.Corrupted,
+        )
+        for (initial in catalogs) {
+            val backend = FakeConsoleBackend()
+            val launch = viewModel(
+                FakeProfilesRepository(initial), FakeSavedCredentials(), backend,
+                freshLauncherLaunch = true,
+            )
+            advanceUntilIdle()
+            assertEquals(AppScreen.Profiles, launch.state.value.screen)
+            assertTrue(backend.events.isEmpty())
+        }
+    }
+
+    @Test
+    fun restorationShareAndBackgroundBeforeProfilesLoadSkipLaunchReconnect() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val repository = FakeProfilesRepository(
+            ProfileCatalogState.Ready(
+                listOf(profile), reconnectOnLaunch = true, lastConnectedProfileId = profile.id,
+            ),
+        )
+        val restoredBackend = FakeConsoleBackend()
+        val sharedBackend = FakeConsoleBackend()
+        val stoppedBackend = FakeConsoleBackend()
+        viewModel(repository, FakeSavedCredentials(), restoredBackend)
+        val shared = viewModel(
+            repository, FakeSavedCredentials(), sharedBackend, freshLauncherLaunch = true,
+        )
+        shared.receiveSharedPlainText(ClipboardPayloadAnalyzer.analyzeDirectPlainText("shared text"))
+        val stopped = viewModel(
+            repository, FakeSavedCredentials(), stoppedBackend, freshLauncherLaunch = true,
+        )
+        stopped.setForeground(false)
+        advanceUntilIdle()
+        stopped.setForeground(true)
+        advanceUntilIdle()
+        assertTrue(restoredBackend.events.isEmpty())
+        assertTrue(sharedBackend.events.isEmpty())
+        assertTrue(stoppedBackend.events.isEmpty())
+    }
+
+    @Test
     fun failedSettingWriteLeavesRepositoryValueAuthoritative() = runTest(dispatcher) {
         val settings = FakeAppSettingsStore(
             initial = AppSettings(themeMode = ThemeMode.LIGHT),
@@ -1269,6 +1412,8 @@ class AppViewModelTest {
         appSettings: FakeAppSettingsStore = FakeAppSettingsStore(),
         localNetworkAccess: LocalNetworkAccess = LocalNetworkAccess.Unrestricted,
         savedStateHandle: SavedStateHandle = SavedStateHandle(),
+        freshLauncherLaunch: Boolean = false,
+        startInForeground: Boolean = true,
     ) = AppViewModel(
         profilesRepository = profiles,
         appSettingsStore = appSettings,
@@ -1277,7 +1422,8 @@ class AppViewModelTest {
         credentialResults = promptResults,
         savedStateHandle = savedStateHandle,
         localNetworkAccess = localNetworkAccess,
-    )
+        freshLauncherLaunch = freshLauncherLaunch,
+    ).also { if (startInForeground) it.setForeground(true) }
 
     private fun certificate() = CertificateDetails(
         sha256 = "AA:BB",
@@ -1350,13 +1496,27 @@ private class FakeLocalNetworkAccess(var granted: Boolean) : LocalNetworkAccess 
     override fun isGranted(): Boolean = granted
 }
 
-private class FakeProfilesRepository(initial: ProfileCatalogState) : ProfilesRepository {
+private class FakeProfilesRepository(
+    initial: ProfileCatalogState,
+    private val recordFailure: Throwable? = null,
+) : ProfilesRepository {
     private val mutableProfiles = MutableStateFlow(initial)
     override val profiles: Flow<ProfileCatalogState> = mutableProfiles
     var deleteCalls = 0
     var resetCalls = 0
     var upsertCalls = 0
     val upsertedProfiles = mutableListOf<HostProfile>()
+
+    override suspend fun setReconnectOnLaunch(enabled: Boolean) {
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        mutableProfiles.value = catalog.copy(reconnectOnLaunch = enabled)
+    }
+
+    override suspend fun recordConnectedProfile(profileId: String) {
+        recordFailure?.let { throw it }
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        mutableProfiles.value = catalog.copy(lastConnectedProfileId = profileId)
+    }
 
     override suspend fun upsert(profile: HostProfile) {
         upsertCalls++

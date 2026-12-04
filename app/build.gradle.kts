@@ -621,7 +621,7 @@ android {
                 versionCode = metadata.getProperty("versionCode").toInt()
                 versionName = metadata.getProperty("versionName")
                 val tag = metadata.getProperty("tagPrefix") + versionName
-                buildConfigField("String", "SOURCE_URL", "\"https://github.com/andrewginns/nanokvm-mobile/tree/$tag\"")
+                buildConfigField("String", "SOURCE_URL", "\"https://github.com/andrewginns/nanokvm-comet-mobile/tree/$tag\"")
             }
         }
     }
@@ -660,11 +660,6 @@ android {
             versionNameSuffix = "-dev"
             signingConfig = if (developmentKeystorePath.isPresent) signingConfigs.getByName("debug") else null
             isDebuggable = false
-            buildConfigField(
-                "String",
-                "SOURCE_URL",
-                "\"https://github.com/andrewginns/nanokvm-comet-mobile/tree/v${project.version}\"",
-            )
         }
         create("benchmark") {
             initWith(getByName("release"))
@@ -775,14 +770,14 @@ tasks.register<VerifyReleaseProfiles>("verifyReleaseProfiles") {
 val rawCycloneDxSbom = layout.buildDirectory.file("reports/cyclonedx/$releaseTarget/raw.cdx.json")
 val releaseVersionForSbom = project.version.toString()
 val releaseVcsUrlForSbom =
-    "https://github.com/andrewginns/nanokvm-comet-mobile/tree/v$releaseVersionForSbom"
+    "https://github.com/andrewginns/nanokvm-comet-mobile/tree/$releaseTag"
 val webRtcVersionForSbom = libs.versions.webrtc.get()
 val webRtcVcsUrlForSbom =
     "https://github.com/webrtc-sdk/android/tree/v$webRtcVersionForSbom"
 val bundledWebRtcNoticeRepositoryPath =
     "app/src/main/assets/open_source_licenses/WEBRTC.md"
 val bundledWebRtcNoticeUrlForSbom =
-    "https://github.com/andrewginns/nanokvm-comet-mobile/blob/v$releaseVersionForSbom/" +
+    "https://github.com/andrewginns/nanokvm-comet-mobile/blob/$releaseTag/" +
         bundledWebRtcNoticeRepositoryPath
 val upstreamWebRtcNoticeUrlForSbom =
     "https://github.com/webrtc-sdk/android/blob/v$webRtcVersionForSbom/Licenses/WEBRTC.md"

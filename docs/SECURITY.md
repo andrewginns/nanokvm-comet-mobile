@@ -207,9 +207,10 @@ preview flow. The app owns no deep links, WebViews, PendingIntents, services,
 content providers, background workers, or notifications.
 
 The user-relevant permissions are Internet access, connectivity state, Android
-17 local-network access, and biometric/device-credential prompting. Local-
-network permission is requested only after Connect; denial starts no network
-work and revocation tears down the session and pending secrets. WebRTC uses
+17 local-network access, and biometric/device-credential prompting. Manual
+connections and opt-in launch reconnects use the same local-network permission
+and certificate checks. Denying permission prevents network access. Revocation
+tears down the session and pending secrets. WebRTC uses
 connectivity and interface metadata but adds no location, storage, camera,
 microphone, notification, or background-service permission.
 

@@ -452,4 +452,8 @@ private class FakeProfilesRepository(
     override suspend fun delete(profileId: String) = error("unused")
 
     override suspend fun reset() = error("unused")
+
+    override suspend fun setReconnectOnLaunch(enabled: Boolean) = error("unused")
+
+    override suspend fun recordConnectedProfile(profileId: String) = error("unused")
 }

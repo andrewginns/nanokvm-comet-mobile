@@ -54,6 +54,14 @@ class ProfileRepositoryInstrumentedTest {
                 runCatching { repository.delete(profile.id) }.exceptionOrNull() is
                     ProfileStorageCorruptedException,
             )
+            assertTrue(
+                runCatching { repository.setReconnectOnLaunch(true) }.exceptionOrNull() is
+                    ProfileStorageCorruptedException,
+            )
+            assertTrue(
+                runCatching { repository.recordConnectedProfile(profile.id) }.exceptionOrNull() is
+                    ProfileStorageCorruptedException,
+            )
 
             repository.reset()
             assertEquals(ProfileCatalogState.Ready(emptyList()), repository.profiles.first())

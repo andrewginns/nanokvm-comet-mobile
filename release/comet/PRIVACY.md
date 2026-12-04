@@ -4,7 +4,7 @@ Comet Mobile connects to the GL.iNet Comet address selected by the operator. Log
 
 ## Profiles and sign-in
 
-The app stores profile names, addresses, ports, usernames, the verification-code preference, and approved certificate fingerprints in its private Android DataStore. It shows the leaf certificate before first login. Trusting a certificate for a profile allows that exact leaf at that endpoint, including stock certificates that name localhost. A change requires fresh review.
+The app stores profile names, addresses, ports, usernames, the verification-code preference, and approved certificate fingerprints in its private Android DataStore. The same store remembers the last successful profile ID and your reconnect-on-launch preference. With **Reconnect on launch** enabled, opening the app starts a connection to that profile. The app shows the leaf certificate before first login. Trusting a certificate for a profile allows that exact leaf at that endpoint, including stock certificates that name localhost. A change requires fresh review.
 
 Saving a password is optional. Android Keystore protects it with an authentication-bound AES-GCM key, and the encrypted record is bound to the profile and login identity. Enter the current six-digit TOTP separately when enabled. Codes and session cookies stay in memory. Android text fields, the IME, and HTTP serialization can create transient copies of entered text.
 

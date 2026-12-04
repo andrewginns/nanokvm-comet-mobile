@@ -106,6 +106,7 @@ data class AppUiState(
     val profiles: List<HostProfile> = emptyList(),
     /** True only after profile storage has produced a renderable terminal state. */
     val profileCatalogResolved: Boolean = false,
+    val reconnectOnLaunch: Boolean = false,
     val savedPasswordProfileIds: Set<String> = emptySet(),
     val scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
     val keyboardLayout: KeyboardLayout = KeyboardLayout.Us,
@@ -174,6 +175,7 @@ class AppViewModel internal constructor(
     credentialResults: Flow<CredentialPromptResult>,
     private val savedStateHandle: SavedStateHandle,
     private val localNetworkAccess: LocalNetworkAccess,
+    freshLauncherLaunch: Boolean,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
         AppUiState(screen = RestorableAppScreenState.restore(savedStateHandle)),
@@ -195,7 +197,9 @@ class AppViewModel internal constructor(
     private var activePasswordChangeCoordinator: NanoKvmPasswordChangeCoordinator? = null
     private var pendingTrustIntent: PendingTrustIntent? = null
     private var pendingMjpegFrameDetectionEnabled: Boolean? = null
-    private var foreground = true
+    private var foreground = false
+    private var launchReconnectPending = freshLauncherLaunch
+    private var lastConnectedProfileId: String? = null
     private val appNoticeIds = AtomicLong()
 
     private fun updateWithNotice(
@@ -277,6 +281,18 @@ class AppViewModel internal constructor(
         }
     }
 
+    fun setReconnectOnLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                settingsWriteMutex.withLock { profilesRepository.setReconnectOnLaunch(enabled) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                updateWithNotice(AppNotice.Simple(SimpleNotice.ReconnectPreferenceSaveFailed))
+            }
+        }
+    }
+
     fun setKeyboardLayout(layout: KeyboardLayout) = persistConsoleDefault { setKeyboardLayout(layout) }
 
     fun setTrackpadDefault(enabled: Boolean) = persistConsoleDefault { setTrackpadDefault(enabled) }
@@ -347,10 +363,12 @@ class AppViewModel internal constructor(
                         } catch (_: Throwable) {
                             mutableState.value.savedPasswordProfileIds
                         }
+                        lastConnectedProfileId = catalog.lastConnectedProfileId
                         mutableState.update {
                             it.copy(
                                 profiles = catalog.profiles,
                                 profileCatalogResolved = true,
+                                reconnectOnLaunch = catalog.reconnectOnLaunch,
                                 savedPasswordProfileIds = credentialIds,
                                 profileStorageIssue = null,
                                 profileStorageBusy = false,
@@ -376,7 +394,17 @@ class AppViewModel internal constructor(
                         )
                     }
                 }
+                reconnectOnLaunchIfReady()
             }
+        }
+    }
+
+    private fun reconnectOnLaunchIfReady() {
+        val current = mutableState.value
+        if (!launchReconnectPending || !foreground || !current.profileCatalogResolved) return
+        launchReconnectPending = false
+        if (current.reconnectOnLaunch && current.screen == AppScreen.Profiles) {
+            current.profiles.firstOrNull { it.id == lastConnectedProfileId }?.let(::prepareConnection)
         }
     }
 
@@ -1019,7 +1047,10 @@ class AppViewModel internal constructor(
 
     fun setForeground(foreground: Boolean, abandonConnection: Boolean = false) {
         this.foreground = foreground
-        if (!foreground) backend.releaseAllInput()
+        if (!foreground) {
+            launchReconnectPending = false
+            backend.releaseAllInput()
+        }
         val networkFlowActive = mutableState.value.screen.let { screen ->
             screen is AppScreen.Connecting ||
                 screen is AppScreen.ReviewCertificate ||
@@ -1032,6 +1063,7 @@ class AppViewModel internal constructor(
             return
         }
         backend.setForeground(foreground, abandonConnection)
+        if (foreground) reconnectOnLaunchIfReady()
     }
 
     /** Called only for a genuine background transition, never configuration recreation. */
@@ -1079,6 +1111,7 @@ class AppViewModel internal constructor(
     }
 
     fun receiveSharedPlainText(payload: ClipboardPayload) {
+        launchReconnectPending = false
         if (payload.text.isEmpty()) {
             updateWithNotice(AppNotice.Share(ShareNotice.Empty))
             return
@@ -1099,6 +1132,7 @@ class AppViewModel internal constructor(
     }
 
     fun reportShareNotice(notice: ShareNotice) {
+        launchReconnectPending = false
         updateWithNotice(AppNotice.Share(notice))
     }
 
@@ -1574,23 +1608,27 @@ class AppViewModel internal constructor(
                 } catch (_: Throwable) {
                     mutableState.value.savedPasswordProfileIds
                 }
+                if (!owns(attempt, request)) return
+                val remembered = try {
+                    profilesRepository.recordConnectedProfile(request.profile.id)
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
                 if (!finishAttemptIfOwned(attempt, request)) return
-                if (saveError == null) {
-                    mutableState.update {
-                        it.copy(
-                            screen = AppScreen.Console(request.profile),
-                            savedPasswordProfileIds = savedPasswordProfileIds,
-                        )
-                    }
-                } else {
-                    updateWithNotice(
-                        AppNotice.Credential(CredentialNotice.ConnectedPasswordSaveFailed),
-                    ) {
-                        copy(
-                            screen = AppScreen.Console(request.profile),
-                            savedPasswordProfileIds = savedPasswordProfileIds,
-                        )
-                    }
+                mutableState.update {
+                    it.copy(
+                        screen = AppScreen.Console(request.profile),
+                        savedPasswordProfileIds = savedPasswordProfileIds,
+                    )
+                }
+                if (saveError != null) {
+                    updateWithNotice(AppNotice.Credential(CredentialNotice.ConnectedPasswordSaveFailed))
+                }
+                if (!remembered) {
+                    updateWithNotice(AppNotice.Simple(SimpleNotice.LastConnectionSaveFailed))
                 }
             }
             is ConnectOutcome.CertificateReviewRequired -> mutableState.update {
@@ -1633,6 +1671,7 @@ class AppViewModel internal constructor(
         private val savedCredentialStore: SavedCredentials,
         private val credentialResults: Flow<CredentialPromptResult>,
         private val localNetworkAccess: LocalNetworkAccess,
+        private val freshLauncherLaunch: Boolean,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1651,6 +1690,7 @@ class AppViewModel internal constructor(
                 credentialResults,
                 handle,
                 localNetworkAccess,
+                freshLauncherLaunch,
             ) as T
         }
     }

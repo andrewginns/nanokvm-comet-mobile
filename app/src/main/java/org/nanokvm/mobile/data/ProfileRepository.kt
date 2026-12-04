@@ -36,7 +36,11 @@ private val Context.profileDataStore by preferencesDataStore(
 )
 
 sealed interface ProfileCatalogState {
-    data class Ready(val profiles: List<HostProfile>) : ProfileCatalogState
+    data class Ready(
+        val profiles: List<HostProfile>,
+        val reconnectOnLaunch: Boolean = false,
+        val lastConnectedProfileId: String? = null,
+    ) : ProfileCatalogState
     data object Corrupted : ProfileCatalogState
     data object Unavailable : ProfileCatalogState
 }
@@ -46,6 +50,8 @@ interface ProfilesRepository {
     suspend fun upsert(profile: HostProfile)
     suspend fun delete(profileId: String)
     suspend fun reset()
+    suspend fun setReconnectOnLaunch(enabled: Boolean)
+    suspend fun recordConnectedProfile(profileId: String)
 }
 
 class ProfileRepository internal constructor(
@@ -58,25 +64,22 @@ class ProfileRepository internal constructor(
     ) : this(context.profileDataStore, ioDispatcher)
 
     private val profilesKey = stringPreferencesKey("profiles_v1")
+    private val reconnectOnLaunchKey = booleanPreferencesKey("reconnect_on_launch")
+    private val lastConnectedProfileKey = stringPreferencesKey("last_connected_profile_id")
 
     override val profiles: Flow<ProfileCatalogState> = dataStore.data
         .map { preferences ->
             if (preferences[profileStorageCorruptedKey] == true) {
                 return@map corruptedProfileCatalogState()
             }
-            val encoded = preferences[profilesKey]
-            if (encoded == null) {
-                ProfileCatalogState.Ready(emptyList())
-            } else {
-                ProfileCodec.decode(encoded).fold(
-                    onSuccess = { decoded ->
-                        ProfileCatalogState.Ready(decoded)
-                    },
-                    onFailure = {
-                        corruptedProfileCatalogState()
-                    },
-                )
-            }
+            val profiles = preferences[profilesKey]?.let { encoded ->
+                ProfileCodec.decode(encoded).getOrElse { return@map corruptedProfileCatalogState() }
+            }.orEmpty()
+            ProfileCatalogState.Ready(
+                profiles = profiles,
+                reconnectOnLaunch = preferences[reconnectOnLaunchKey] ?: false,
+                lastConnectedProfileId = preferences[lastConnectedProfileKey],
+            )
         }
         .catch { error ->
             when (error) {
@@ -102,6 +105,9 @@ class ProfileRepository internal constructor(
         dataStore.edit { preferences ->
             val remaining = decodeForWrite(preferences).filterNot { it.id == profileId }
             preferences[profilesKey] = ProfileCodec.encode(remaining)
+            if (preferences[lastConnectedProfileKey] == profileId) {
+                preferences.remove(lastConnectedProfileKey)
+            }
         }
         Unit
     }
@@ -109,7 +115,25 @@ class ProfileRepository internal constructor(
     override suspend fun reset() = withContext(ioDispatcher) {
         dataStore.edit { preferences ->
             preferences.remove(profileStorageCorruptedKey)
+            preferences.remove(lastConnectedProfileKey)
             preferences[profilesKey] = ProfileCodec.encode(emptyList())
+        }
+        Unit
+    }
+
+    override suspend fun setReconnectOnLaunch(enabled: Boolean) = withContext(ioDispatcher) {
+        dataStore.edit { preferences ->
+            decodeForWrite(preferences)
+            preferences[reconnectOnLaunchKey] = enabled
+        }
+        Unit
+    }
+
+    override suspend fun recordConnectedProfile(profileId: String) = withContext(ioDispatcher) {
+        dataStore.edit { preferences ->
+            if (decodeForWrite(preferences).any { it.id == profileId }) {
+                preferences[lastConnectedProfileKey] = profileId
+            }
         }
         Unit
     }

@@ -153,6 +153,8 @@ fun NanoKvmApp(
                                 profileActionsEnabled = screen !is AppScreen.EditProfile,
                                 passwordEntryProfile = state.passwordEntryProfile,
                                 canSavePassword = credentialAuthenticator.canProtectPasswords,
+                                reconnectOnLaunch = state.reconnectOnLaunch,
+                                onReconnectOnLaunchChange = viewModel::setReconnectOnLaunch,
                                 themeMode = state.themeMode,
                                 useDynamicColor = state.useDynamicColor,
                                 dynamicColorAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,

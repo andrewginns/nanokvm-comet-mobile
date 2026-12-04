@@ -1,8 +1,6 @@
 package org.nanokvm.mobile.ui.screens
 
 import org.nanokvm.mobile.DeviceTarget
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,11 +20,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -36,7 +36,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -105,6 +105,7 @@ fun ProfilesScreen(
     profileStorageBusy: Boolean,
     passwordEntryProfile: HostProfile?,
     canSavePassword: Boolean,
+    reconnectOnLaunch: Boolean,
     themeMode: ThemeMode,
     useDynamicColor: Boolean,
     dynamicColorAvailable: Boolean,
@@ -116,18 +117,18 @@ fun ProfilesScreen(
     onRemoveSavedCredential: (String) -> Unit,
     onResetProfileStorage: () -> Unit,
     onRetryProfileStorage: () -> Unit,
+    onReconnectOnLaunchChange: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onUseDynamicColorChange: (Boolean) -> Unit,
     profileActionsEnabled: Boolean = true,
 ) {
     var showAbout by remember { mutableStateOf(false) }
-    var showAppearance by remember { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var showCorruptStorageRecovery by rememberSaveable(profileStorageIssue) {
         mutableStateOf(profileStorageIssue == ProfileStorageIssue.Corrupted)
     }
     val aboutDescription = stringResource(R.string.profiles_about_content_description)
     val addDescription = stringResource(R.string.profiles_add_content_description)
-    val appearanceDescription = stringResource(R.string.appearance_content_description)
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -141,13 +142,17 @@ fun ProfilesScreen(
                 ),
                 actions = {
                     IconButton(
-                        onClick = { showAppearance = true },
-                        modifier = Modifier.semantics { contentDescription = appearanceDescription },
+                        onClick = { showSettings = true },
+                        enabled = profileCatalogResolved,
                     ) {
-                        Icon(Icons.Default.Palette, contentDescription = null)
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = stringResource(R.string.app_settings),
+                        )
                     }
                     IconButton(
                         onClick = { showAbout = true },
+                        enabled = profileCatalogResolved,
                         modifier = Modifier.semantics { contentDescription = aboutDescription },
                     ) {
                         Icon(Icons.Default.Info, contentDescription = null)
@@ -236,14 +241,17 @@ fun ProfilesScreen(
     if (showAbout) {
         AboutDialog(onDismiss = { showAbout = false })
     }
-    if (showAppearance) {
-        AppearanceDialog(
+    if (showSettings) {
+        AppSettingsDialog(
+            reconnectOnLaunch = reconnectOnLaunch,
+            canChangeReconnect = profileCatalogResolved && profileStorageIssue == null,
+            onReconnectOnLaunchChange = onReconnectOnLaunchChange,
             themeMode = themeMode,
             useDynamicColor = useDynamicColor,
             dynamicColorAvailable = dynamicColorAvailable,
             onThemeModeChange = onThemeModeChange,
             onUseDynamicColorChange = onUseDynamicColorChange,
-            onDismiss = { showAppearance = false },
+            onDismiss = { showSettings = false },
         )
     }
     profileStorageIssue?.let { issue ->
@@ -319,7 +327,10 @@ fun ProfilesScreen(
 }
 
 @Composable
-private fun AppearanceDialog(
+private fun AppSettingsDialog(
+    reconnectOnLaunch: Boolean,
+    canChangeReconnect: Boolean,
+    onReconnectOnLaunchChange: (Boolean) -> Unit,
     themeMode: ThemeMode,
     useDynamicColor: Boolean,
     dynamicColorAvailable: Boolean,
@@ -329,13 +340,20 @@ private fun AppearanceDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Default.Palette, contentDescription = null) },
-        title = { Text(stringResource(R.string.appearance_title)) },
+        title = { Text(stringResource(R.string.app_settings)) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                SettingsSwitch(
+                    title = stringResource(R.string.reconnect_on_launch),
+                    description = stringResource(R.string.reconnect_on_launch_description),
+                    checked = reconnectOnLaunch,
+                    enabled = canChangeReconnect,
+                    onCheckedChange = onReconnectOnLaunchChange,
+                )
+                HorizontalDivider()
                 Text(
                     stringResource(R.string.appearance_theme_section),
                     style = MaterialTheme.typography.labelMedium,
@@ -367,31 +385,12 @@ private fun AppearanceDialog(
                 }
                 if (dynamicColorAvailable) {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 56.dp)
-                            .toggleable(
-                                value = useDynamicColor,
-                                role = Role.Switch,
-                                onValueChange = onUseDynamicColorChange,
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                stringResource(R.string.appearance_dynamic_color_title),
-                                style = MaterialTheme.typography.bodyLarge,
-                            )
-                            Text(
-                                stringResource(R.string.appearance_dynamic_color_description),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(checked = useDynamicColor, onCheckedChange = null)
-                    }
+                    SettingsSwitch(
+                        title = stringResource(R.string.appearance_dynamic_color_title),
+                        description = stringResource(R.string.appearance_dynamic_color_description),
+                        checked = useDynamicColor,
+                        onCheckedChange = onUseDynamicColorChange,
+                    )
                 }
             }
         },
@@ -399,6 +398,39 @@ private fun AppearanceDialog(
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
         },
     )
+}
+
+@Composable
+private fun SettingsSwitch(
+    title: String,
+    description: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
+    }
 }
 
 @Composable

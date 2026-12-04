@@ -25,6 +25,8 @@ enum class SimpleNotice {
     ConsoleDefaultSaveFailed,
     ThemePreferenceSaveFailed,
     DeviceColourPreferenceSaveFailed,
+    ReconnectPreferenceSaveFailed,
+    LastConnectionSaveFailed,
     MjpegFrameDetectionPreferenceSaveFailed,
     ProfileSaveFailed,
     CertificateDecisionUpdateFailed,

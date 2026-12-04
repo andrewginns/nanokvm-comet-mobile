@@ -13,7 +13,8 @@ data from the app.
   IP address, HTTPS port, HTTPS setting, username, and optional public SHA-256
   leaf-certificate fingerprint. Profiles do not contain video preferences or
   passwords. They are stored in the app's private DataStore and are excluded
-  from Android backup and device transfer.
+  from Android backup and device transfer. The same store remembers the ID of
+  the last successful connection and your reconnect-on-launch preference.
 - App-wide preferences for theme, dynamic colour, scroll sensitivity, and the
   opt-in MJPEG frame-difference setting are stored in the app's private
   DataStore. They contain no credential, session token, clipboard text, terminal
@@ -87,9 +88,10 @@ mutable buffers when their operation ends. Android text fields, the selected
 IME, JSON/header serialization, and the JVM may create immutable string copies;
 the app cannot guarantee those external or runtime-managed copies are zeroed.
 
-The app does not contact a NanoKVM until the user requests a connection. It has
-no developer-operated cloud endpoint. Android and the user's installed keyboard
-or accessibility services may process interaction according to their own
+The app contacts a NanoKVM when you choose a connection or when you launch the
+app with **Reconnect on launch** enabled and a previous connection is available.
+It has no developer-operated cloud endpoint. Android and the user's installed
+keyboard or accessibility services may process interaction according to their own
 settings and privacy policies. The remote-input field does not force the
 keyboard into no-personalized-learning/incognito mode, so keyboard-provided
 voice typing remains available; typing history, personalization, voice audio,
@@ -122,8 +124,8 @@ Android's system authentication prompt. `ACCESS_NETWORK_STATE` lets native
 WebRTC process connectivity and interface/address metadata; it does not grant
 packet-payload access or Wi-Fi scanning. WebRTC logging is disabled at
 `LS_NONE` so that metadata is not written to logcat. On Android 17 and later,
-local-network access is requested only after the user chooses Connect; denial
-leaves the profile usable and offers a recoverable retry or system-settings
+the app requests local-network access when a manual or automatic connection
+needs it. Denial leaves the profile usable and offers a retry or system-settings
 route without starting a transport. The app
 requests no location, storage, camera, microphone, notification, or
 background-service permission. The merged manifest also contains AndroidX's

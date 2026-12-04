@@ -47,6 +47,7 @@ class MainActivity : FragmentActivity() {
             savedCredentialStore = savedCredentialStore,
             credentialResults = authenticationCoordinator.results,
             localNetworkAccess = container.localNetworkAccess,
+            freshLauncherLaunch = savedInstanceState == null && intent.action == Intent.ACTION_MAIN,
         )
         val viewModel = ViewModelProvider(this, factory)[AppViewModel::class.java]
         appViewModel = viewModel

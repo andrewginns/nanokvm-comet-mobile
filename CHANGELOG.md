@@ -4,10 +4,15 @@ NanoKVM Mobile and Comet Mobile have independent release histories and Android
 version codes. Each signed APK has its own release notes. Select your app in the
 [download table](README.md) to find the current release.
 
-The entries below record NanoKVM source milestones on this branch. Published
+The entries below record source milestones for both apps. Published
 releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
+
+### NanoKVM Mobile 0.3.24 (34) and Comet Mobile 0.1.5 (6)
+
+- Add **Reconnect on launch** in Settings to open the last successful connection.
+- Keep the HDMI loss status visible while Comet reconnects.
 
 ### NanoKVM Mobile 0.3.22 (32)
 

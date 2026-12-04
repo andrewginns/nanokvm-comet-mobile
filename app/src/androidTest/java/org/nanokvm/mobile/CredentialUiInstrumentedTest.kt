@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -91,18 +92,22 @@ class CredentialUiInstrumentedTest {
     }
 
     @Test
-    fun appearanceDialogChangesThemeAndDynamicColourPreference() {
+    fun settingsDialogChangesLaunchThemeAndDynamicColourPreferences() {
         val themeChanges = mutableListOf<ThemeMode>()
         val dynamicColorChanges = mutableListOf<Boolean>()
+        val reconnectChanges = mutableListOf<Boolean>()
         render(
             themeChanges = themeChanges,
             dynamicColorChanges = dynamicColorChanges,
+            reconnectChanges = reconnectChanges,
         )
 
-        composeRule.onNodeWithContentDescription("Appearance").performClick()
-        composeRule.onNodeWithText("Dark").performClick()
-        composeRule.onNodeWithText("Use device colours").performClick()
+        composeRule.onNodeWithContentDescription("Settings").performClick()
+        composeRule.onNodeWithText("Reconnect on launch").performClick()
+        composeRule.onNodeWithText("Dark").performScrollTo().performClick()
+        composeRule.onNodeWithText("Use device colours").performScrollTo().performClick()
 
+        assertEquals(listOf(true), reconnectChanges)
         assertEquals(listOf(ThemeMode.DARK), themeChanges)
         assertEquals(listOf(false), dynamicColorChanges)
     }
@@ -137,6 +142,7 @@ class CredentialUiInstrumentedTest {
         removedProfileIds: MutableList<String> = mutableListOf(),
         themeChanges: MutableList<ThemeMode> = mutableListOf(),
         dynamicColorChanges: MutableList<Boolean> = mutableListOf(),
+        reconnectChanges: MutableList<Boolean> = mutableListOf(),
         profileStorageIssue: ProfileStorageIssue? = null,
         onResetProfileStorage: () -> Unit = {},
     ) {
@@ -150,6 +156,8 @@ class CredentialUiInstrumentedTest {
                     profileStorageBusy = false,
                     passwordEntryProfile = passwordEntryProfile,
                     canSavePassword = true,
+                    reconnectOnLaunch = false,
+                    onReconnectOnLaunchChange = { reconnectChanges += it },
                     themeMode = ThemeMode.SYSTEM,
                     useDynamicColor = true,
                     dynamicColorAvailable = true,

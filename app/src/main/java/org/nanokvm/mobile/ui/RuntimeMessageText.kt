@@ -220,6 +220,8 @@ internal fun simpleNoticeResource(notice: SimpleNotice): Int = when (notice) {
     SimpleNotice.ThemePreferenceSaveFailed -> R.string.notice_theme_preference_save_failed
     SimpleNotice.DeviceColourPreferenceSaveFailed ->
         R.string.notice_device_colour_preference_save_failed
+    SimpleNotice.ReconnectPreferenceSaveFailed -> R.string.notice_reconnect_preference_save_failed
+    SimpleNotice.LastConnectionSaveFailed -> R.string.notice_last_connection_save_failed
     SimpleNotice.MjpegFrameDetectionPreferenceSaveFailed ->
         R.string.notice_mjpeg_detection_preference_save_failed
     SimpleNotice.ProfileSaveFailed -> R.string.notice_profile_save_failed
