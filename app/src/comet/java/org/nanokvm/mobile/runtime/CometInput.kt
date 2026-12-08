@@ -18,7 +18,6 @@ import org.nanokvm.protocol.HidModifier
 import org.nanokvm.protocol.HidUsage
 import org.nanokvm.protocol.MAX_HID_TEXT_EDIT_DELETE
 import org.nanokvm.protocol.MAX_HID_TEXT_EDIT_INSERT_CHARS
-import org.nanokvm.protocol.KeyboardLayout as WireLayout
 
 /** One ordered writer per control socket. An epoch ends at every release boundary.
  * A stroke and its modifier restoration are atomic with respect to retirement. */
@@ -259,7 +258,7 @@ internal class CometInput(
 
     private fun mapText(text: String, layout: KeyboardLayout) = HidCharacterMapper.mapText(
         text.replace("\r\n", "\n"),
-        if (layout == KeyboardLayout.Uk) WireLayout.UK else WireLayout.US,
+        layout.toProtocolLayout(),
         CommittedTextLineBreakMode.SHIFT_ENTER,
     )
 }

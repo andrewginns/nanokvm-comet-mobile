@@ -177,6 +177,18 @@
     <string name="console_clipboard_edit_label">Text to send</string>
     <string name="console_clipboard_edit_hint">Edit the text before sending. Nothing is typed until you tap Send.</string>
     <string name="console_clipboard_edit_too_long">That edit exceeds %1$d UTF-8 bytes and was not kept. Shorten the text before sending.</string>
+    <plurals name="console_clipboard_unsupported">
+        <item quantity="one">This keyboard layout can’t type %2$s at character %3$d. Edit the text to send it directly.</item>
+        <item quantity="other">This keyboard layout can’t type %1$d characters, starting with %2$s at character %3$d. Edit the text to send it directly.</item>
+    </plurals>
+    <string name="console_clipboard_unsupported_hidden">This layout can’t type all the characters. Reveal the text to edit it.</string>
+    <string name="console_clipboard_use_browser">Copy via remote browser</string>
+    <string name="console_clipboard_browser_title">Type browser address?</string>
+    <string name="console_clipboard_browser_steps">Focus an empty address bar in the remote browser before tapping Send address. Wait for typing to finish, then press Enter and copy the text from the page.</string>
+    <string name="console_clipboard_browser_privacy">The address contains your text. The browser may save it or send it to a search provider. Avoid private text.</string>
+    <string name="console_clipboard_browser_address">Address to type</string>
+    <string name="console_clipboard_back_to_text">Back to text</string>
+    <string name="console_clipboard_send_address">Send address</string>
     <string name="console_clipboard_reveal_sensitive">Reveal text</string>
     <string name="console_clipboard_hide_sensitive">Hide text</string>
     <string name="console_clipboard_hid_explanation">NanoKVM will type this as keyboard input into the currently focused remote field. Text is processed in chunks of at most 1,024 UTF-8 bytes as one cancellable operation. It is not a shared or bidirectional clipboard.</string>

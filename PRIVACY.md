@@ -54,6 +54,11 @@ data from the app.
   user may choose to copy a public certificate fingerprint from certificate
   review; that value then enters Android's system clipboard and is subject to
   the keyboard, clipboard manager, and other enabled services' retention rules.
+- If you choose **Copy via remote browser**, the app prepares a plain-text
+  address containing the entire draft. **Send address** types it into the
+  focused remote field. The browser may store the address or send it to a
+  search provider. Avoid private text. Clips Android marks sensitive never
+  offer this option.
 - An offline-update archive selected through Android's document picker is
   opened transiently and streamed once to the selected NanoKVM. The app does
   not request broad storage access, persist the document URI or permission,

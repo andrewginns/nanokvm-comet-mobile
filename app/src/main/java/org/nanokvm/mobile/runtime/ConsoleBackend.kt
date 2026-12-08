@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.nanokvm.mobile.data.HostProfile
 import org.nanokvm.protocol.NanoKvmServerCapabilities
+import org.nanokvm.protocol.KeyboardLayout as ProtocolKeyboardLayout
 
 /**
  * App-facing boundary for the NanoKVM protocol and decoder modules.
@@ -1262,6 +1263,11 @@ val ConnectionState.isSessionUsable: Boolean
 
 enum class MouseButton { Left, Right, Middle, Back, Forward }
 enum class KeyboardLayout { Us, Uk }
+
+internal fun KeyboardLayout.toProtocolLayout(): ProtocolKeyboardLayout = when (this) {
+    KeyboardLayout.Us -> ProtocolKeyboardLayout.US
+    KeyboardLayout.Uk -> ProtocolKeyboardLayout.UK
+}
 
 enum class RemoteKey {
     A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,

@@ -567,6 +567,78 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
+    fun clipboardUnsupportedMarkersStayEditableAndOnlyTheCorrectedTextIsTyped() {
+        val path = "C:/example/ramp.html"
+        val reference = "\uE200visualize\uE202{\"path\":\"$path\"}\uE201"
+        renderConsole(clipboardGateway = ClipboardGateway {
+            ClipboardReadResult.Available(ClipboardPayloadAnalyzer.analyzeDirectPlainText(reference))
+        })
+
+        composeRule.onNodeWithContentDescription("Type phone clipboard").performClick()
+        assertClipboardEditorText(reference)
+        composeRule.onNodeWithText("3 characters, starting with U+E200 at character 1", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+        composeRule.onNodeWithTag("clipboard-editor").performTextReplacement(path)
+        composeRule.onNodeWithText("Copy via remote browser").assertDoesNotExist()
+        composeRule.runOnIdle { assertTrue(backend.pastedText.isEmpty()) }
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(listOf(path), backend.pastedText) }
+    }
+
+    @Test
+    fun sharedUnicodeTextHasAReversibleBrowserPreviewAndNeedsSeparateConfirmation() {
+        val text = "\uE200visualize\uE202{\"path\":\"C:/ramp.html\"}\uE201"
+        renderConsole(pendingSharedPaste = ClipboardPayloadAnalyzer.analyzeDirectPlainText(text))
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+        composeRule.onNodeWithText("Copy via remote browser").performScrollTo().performClick()
+        composeRule.onNodeWithText("Type browser address?").assertIsDisplayed()
+        composeRule.onNodeWithText("Back to text").performScrollTo().performClick()
+        assertClipboardEditorText(text)
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+
+        // An oversized edit must block both ways of sending the previously valid draft.
+        composeRule.onNodeWithTag("clipboard-editor").performTextReplacement("a".repeat(65_537))
+        composeRule.onNodeWithText("Copy via remote browser").assertDoesNotExist()
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+
+        val edited = "$text\n⅓"
+        composeRule.onNodeWithTag("clipboard-editor").performTextReplacement(edited)
+        composeRule.onNodeWithText("Copy via remote browser").performScrollTo().performClick()
+        composeRule.onNodeWithText("The address contains your text", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        val address = composeRule.onNodeWithTag("clipboard-browser-address").fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText].text
+        assertTrue(address.startsWith("data:text/plain;charset=utf-8;base64,"))
+        assertEquals(edited, java.util.Base64.getDecoder().decode(address.substringAfter(',')).decodeToString())
+        composeRule.runOnIdle {
+            assertTrue(backend.pastedText.isEmpty())
+            assertTrue(backend.committedText.isEmpty())
+        }
+        composeRule.onNodeWithText("Send address").performClick()
+        composeRule.runOnIdle { assertEquals(listOf(address), backend.pastedText) }
+    }
+
+    @Test
+    fun sensitiveClipboardHidesUnsupportedCodesAndNeverOffersABrowserAddress() {
+        renderConsole(clipboardGateway = ClipboardGateway {
+            ClipboardReadResult.Available(
+                ClipboardPayloadAnalyzer.analyzeDirectPlainText("secret\uE200", isSensitive = true),
+            )
+        })
+        composeRule.onNodeWithContentDescription("Type phone clipboard").performClick()
+        composeRule.onNodeWithText("U+E200", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Copy via remote browser").assertDoesNotExist()
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+        composeRule.onNodeWithText("Reveal text").performScrollTo().performClick()
+        composeRule.onNodeWithText("U+E200 at character 7", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Copy via remote browser").assertDoesNotExist()
+        composeRule.onNodeWithText("Hide text").performScrollTo().performClick()
+        composeRule.onNodeWithText("U+E200", substring = true).assertDoesNotExist()
+        composeRule.runOnIdle { assertTrue(backend.pastedText.isEmpty()) }
+    }
+
+    @Test
     fun clipboardEditsAreLocalUntilExplicitSendAndRecalculateMultilineReview() {
         renderConsole(clipboardGateway = ClipboardGateway {
             ClipboardReadResult.Available(

@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -144,6 +145,9 @@ import org.nanokvm.mobile.clipboard.ClipboardRejectionReason
 import org.nanokvm.mobile.clipboard.ClipboardTextWarning
 import org.nanokvm.mobile.clipboard.PasteConfirmationRequest
 import org.nanokvm.mobile.clipboard.PasteTargetBinding
+import org.nanokvm.mobile.clipboard.browserTextAddress
+import org.nanokvm.mobile.clipboard.canUseBrowser
+import org.nanokvm.mobile.clipboard.typingIssue
 import org.nanokvm.mobile.data.HostProfile
 import org.nanokvm.mobile.data.DEFAULT_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.MAX_SCROLL_SENSITIVITY
@@ -175,6 +179,7 @@ import org.nanokvm.mobile.runtime.VideoSurfaceSink
 import org.nanokvm.mobile.runtime.PowerAction
 import org.nanokvm.mobile.runtime.VideoSettings
 import org.nanokvm.mobile.runtime.VideoTransportPreference
+import org.nanokvm.mobile.runtime.toProtocolLayout
 import org.nanokvm.mobile.ui.displayText
 import org.nanokvm.mobile.ui.progressText
 import org.nanokvm.mobile.ui.components.ConnectionPulse
@@ -2210,8 +2215,15 @@ private fun ClipboardPasteDialog(
     onConfirm: (ClipboardPayload) -> Unit,
 ) {
     // Clipboard text is deliberately never saveable or retained beyond this exact request.
-    var payload by remember(request) { mutableStateOf(request.payload) }
+    var draft by remember(request) { mutableStateOf(request.payload) }
     var editTooLarge by remember(request) { mutableStateOf(false) }
+    var browserAddress by remember(request, draft, editTooLarge) { mutableStateOf<ClipboardPayload?>(null) }
+    val payload = browserAddress ?: draft
+    val useBrowser = browserAddress != null
+    val issue = remember(payload, keyboardLayout) { payload.typingIssue(keyboardLayout.toProtocolLayout()) }
+    val offerBrowser = remember(payload, issue, editTooLarge) {
+        issue != null && !editTooLarge && payload.canUseBrowser()
+    }
     val focusManager = LocalFocusManager.current
     val softwareKeyboard = LocalSoftwareKeyboardController.current
     val dismissEditor = {
@@ -2222,10 +2234,14 @@ private fun ClipboardPasteDialog(
     val previewHidden = payload.isSensitive && !revealSensitive
     AlertDialog(
         onDismissRequest = dismissEditor,
-        title = { Text(stringResource(R.string.console_clipboard_preview_title)) },
+        title = {
+            val title = if (useBrowser) R.string.console_clipboard_browser_title
+                else R.string.console_clipboard_preview_title
+            Text(stringResource(title))
+        },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.verticalScroll(remember(request, useBrowser) { ScrollState(0) }),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -2270,12 +2286,40 @@ private fun ClipboardPasteDialog(
                     ),
                     style = MaterialTheme.typography.labelMedium,
                 )
-                if (previewHidden) {
+                if (useBrowser) {
+                    Text(
+                        stringResource(R.string.console_clipboard_browser_steps),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        stringResource(R.string.console_clipboard_browser_privacy),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = payload.text,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(R.string.console_clipboard_browser_address)) },
+                        modifier = Modifier.fillMaxWidth().testTag("clipboard-browser-address"),
+                        maxLines = 4,
+                    )
+                    TextButton(onClick = { browserAddress = null }) {
+                        Text(stringResource(R.string.console_clipboard_back_to_text))
+                    }
+                } else if (previewHidden) {
                     Text(
                         text = stringResource(R.string.console_clipboard_sensitive_hidden),
                         modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (issue != null) {
+                        Text(
+                            stringResource(R.string.console_clipboard_unsupported_hidden),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 } else {
                     OutlinedTextField(
                         value = payload.text,
@@ -2290,8 +2334,8 @@ private fun ClipboardPasteDialog(
                                     // An IME may echo the retained value after a rejected edit.
                                     // Only changed, valid text resolves that rejection; an echo
                                     // must not silently authorize sending the stale draft.
-                                    if (analysis.payload.text != payload.text) {
-                                        payload = analysis.payload
+                                    if (analysis.payload.text != draft.text) {
+                                        draft = analysis.payload
                                         editTooLarge = false
                                     }
                                 }
@@ -2302,17 +2346,23 @@ private fun ClipboardPasteDialog(
                         label = { Text(stringResource(R.string.console_clipboard_edit_label)) },
                         supportingText = {
                             Text(
-                                if (editTooLarge) {
-                                    stringResource(
+                                when {
+                                    editTooLarge -> stringResource(
                                         R.string.console_clipboard_edit_too_long,
                                         ClipboardPayloadAnalyzer.MAX_RETAINED_PASTE_BYTES,
                                     )
-                                } else {
-                                    stringResource(R.string.console_clipboard_edit_hint)
+                                    issue != null -> pluralStringResource(
+                                        R.plurals.console_clipboard_unsupported,
+                                        issue.count,
+                                        issue.count,
+                                        issue.firstCode,
+                                        issue.firstPosition,
+                                    )
+                                    else -> stringResource(R.string.console_clipboard_edit_hint)
                                 },
                             )
                         },
-                        isError = editTooLarge,
+                        isError = editTooLarge || issue != null,
                         keyboardOptions = KeyboardOptions(
                             autoCorrectEnabled = false,
                             keyboardType = if (payload.isSensitive) KeyboardType.Password else KeyboardType.Text,
@@ -2320,6 +2370,15 @@ private fun ClipboardPasteDialog(
                         minLines = 3,
                         maxLines = 6,
                     )
+                    if (offerBrowser) {
+                        OutlinedButton(onClick = {
+                            focusManager.clearFocus()
+                            softwareKeyboard?.hide()
+                            browserAddress = draft.browserTextAddress()
+                        }) {
+                            Text(stringResource(R.string.console_clipboard_use_browser))
+                        }
+                    }
                 }
                 if (payload.isSensitive) {
                     OutlinedButton(onClick = {
@@ -2354,11 +2413,13 @@ private fun ClipboardPasteDialog(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Text(
-                    stringResource(R.string.console_clipboard_hid_explanation),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!useBrowser) {
+                    Text(
+                        stringResource(R.string.console_clipboard_hid_explanation),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         dismissButton = {
@@ -2371,10 +2432,12 @@ private fun ClipboardPasteDialog(
                     softwareKeyboard?.hide()
                     onConfirm(payload)
                 },
-                enabled = payload.text.isNotEmpty() && !editTooLarge,
+                enabled = payload.text.isNotEmpty() && !editTooLarge && issue == null,
                 modifier = Modifier.testTag("clipboard-confirm"),
             ) {
-                Text(stringResource(R.string.console_clipboard_type_remote))
+                val label = if (useBrowser) R.string.console_clipboard_send_address
+                    else R.string.console_clipboard_type_remote
+                Text(stringResource(label))
             }
         },
     )

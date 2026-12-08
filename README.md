@@ -47,6 +47,14 @@ Saving a password is optional in both apps and requires Android biometrics or th
 
 To reconnect to your last successful connection when you open either app, enable **Reconnect on launch** in Settings on the connections screen.
 
+### When the keyboard can’t type a character
+
+The clipboard editor checks the entire draft against the selected US or UK keyboard. You can edit the first unsupported character at the position shown. For a copied file reference, keeping just the path may be enough.
+
+To preserve unsupported characters in non-private text, focus an empty address bar in the remote browser first. In the phone clipboard preview, choose **Copy via remote browser**, review the address and tap **Send address**. Wait for typing to finish, then press Enter on the remote computer. Select and copy the page text and paste it where you need it.
+
+The address contains the text. The browser may save it or send it to a search provider. This option is unavailable for Android-marked sensitive clips and for text that cannot be represented faithfully within the 65,536-byte address limit.
+
 ## Screenshots
 
 These captures use the published Android apps and synthetic remote displays. Select a thumbnail to see the full-size interface.

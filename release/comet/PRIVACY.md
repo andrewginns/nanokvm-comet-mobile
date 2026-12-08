@@ -14,6 +14,8 @@ Profiles, pins and encrypted passwords are excluded from Android backup. Removin
 
 The app decodes remote video for display. Keyboard, pointer and approved text input go to the selected appliance. Clipboard reads are initiated by the user. Android shared text and clipboard text open a local editor for preview and confirmation. The app keeps pending text in memory and discards it when the target or session changes. Disconnecting ends the local transport and forgets its cookie. The appliance controls its server-side session lifetime.
 
+If you choose **Copy via remote browser**, the app prepares a plain-text address containing the entire draft. **Send address** types it into the focused remote field. The browser may store the address or send it to a search provider. Avoid private text. Clips Android marks sensitive never offer this option.
+
 Android keyboards and accessibility services process interactions under their own settings. Screenshots and screen sharing can include the remote console. On Android 13 and later the app disables saved Recents snapshots when it stops.
 
 The app has no developer-operated cloud service, analytics or automatic crash reporting. Redact hosts, certificate identifiers, credentials, typed text and remote screen contents from voluntary issue reports.

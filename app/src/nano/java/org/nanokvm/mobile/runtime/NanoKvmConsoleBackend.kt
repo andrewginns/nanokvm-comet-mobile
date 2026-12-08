@@ -6204,11 +6204,6 @@ internal class NanoKvmConsoleBackend internal constructor(
         }
     }
 
-    private fun KeyboardLayout.toProtocolLayout(): ProtocolKeyboardLayout = when (this) {
-        KeyboardLayout.Us -> ProtocolKeyboardLayout.US
-        KeyboardLayout.Uk -> ProtocolKeyboardLayout.UK
-    }
-
     private fun PasteOperationTracker.Snapshot.toRemoteProgress(): RemotePasteProgress =
         RemotePasteProgress(
             operationToken = token,
