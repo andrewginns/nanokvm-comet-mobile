@@ -2406,7 +2406,7 @@ class ConsoleScreenInstrumentedTest {
                     }
                     ConsoleScreen(
                         profile = profile,
-                        session = backend.session.value,
+                        session = backend.session.collectAsState().value,
                         input = backend,
                         videoSurface = backend,
                         features = backend.features,
