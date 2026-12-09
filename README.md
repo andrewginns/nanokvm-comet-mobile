@@ -4,8 +4,8 @@ Control a computer from your Android phone or tablet. Install **NanoKVM Mobile**
 
 | Your appliance | Signed Android APK and checksum |
 | --- | --- |
-| **Sipeed NanoKVM** Cube or PCIe, appliance application 2.3.2 or later | **[Download NanoKVM Mobile 0.3.21](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/v0.3.21)** |
-| **GL.iNet Comet** (GL-RM1), initial stock firmware target 1.10.3 release1 | **[Download Comet Mobile 0.1.3](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.3)** |
+| **Sipeed NanoKVM** Cube or PCIe, appliance application 2.3.2 or later | **[Download NanoKVM Mobile 0.3.25](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/v0.3.25)** |
+| **GL.iNet Comet** (GL-RM1), initial stock firmware target 1.10.3 release1 | **[Download Comet Mobile 0.1.6](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.6)** |
 
 ![NanoKVM Full beside the NanoKVM Mobile console, and GL.iNet Comet GL-RM1 beside the Comet Mobile console.](docs/images/readme/android-consoles.png)
 
@@ -19,7 +19,7 @@ See the remote display in landscape or portrait, zoom and pan, tap directly or s
 | Sign-in | NanoKVM username and password. | Comet username and password, plus a fresh six-digit verification code when enabled. |
 | Device controls | Supported appliances expose guarded power and reset, virtual media, Wake-on-LAN, network and update controls. Terminal, scripts, shortcuts, autostart and PicoClaw depend on the appliance. | Console video, keyboard, pointer, clipboard typing and reconnect. GL cloud pairing, virtual media and appliance administration are outside this release's scope. |
 
-NanoKVM uses Shift+wheel for horizontal scrolling. Comet supports both wheel axes. Review the active target before sending shortcuts, typing clipboard contents or using a power control. See the model-specific details in the [NanoKVM compatibility ledger](docs/WEBUI_PARITY.md) and the [Comet release notes](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.3).
+NanoKVM uses Shift+wheel for horizontal scrolling. Comet supports both wheel axes. Review the active target before sending shortcuts, typing clipboard contents or using a power control. See the model-specific details in the [NanoKVM compatibility ledger](docs/WEBUI_PARITY.md) and the [Comet release notes](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.6).
 
 ## Install and update
 
@@ -44,6 +44,16 @@ You can install both apps side by side. Each has its own Android package, signin
 3. The Direct H.264 console opens when the appliance supplies a picture. Use direct touch for pointing or the trackpad for relative mouse input. Use reconnect if the session drops.
 
 Saving a password is optional in both apps and requires Android biometrics or the device screen lock. Each app asks you to review a changed certificate before connecting again.
+
+To reconnect to your last successful connection when you open either app, enable **Reconnect on launch** in Settings on the connections screen.
+
+### When the keyboard can’t type a character
+
+The clipboard editor checks the entire draft against the selected US or UK keyboard. You can edit the first unsupported character at the position shown. For a copied file reference, keeping just the path may be enough.
+
+To preserve unsupported characters in non-private text, focus an empty address bar in the remote browser first. In the phone clipboard preview, choose **Copy via remote browser**, review the address and tap **Send address**. Wait for typing to finish, then press Enter on the remote computer. Select and copy the page text and paste it where you need it.
+
+The address contains the text. The browser may save it or send it to a search provider. This option is unavailable for Android-marked sensitive clips and for text that cannot be represented faithfully within the 65,536-byte address limit.
 
 ## Screenshots
 
@@ -78,11 +88,11 @@ cd nanokvm-comet-mobile
 
 | | NanoKVM Mobile | Comet Mobile |
 | --- | --- | --- |
-| Published source | `git switch --detach v0.3.21` | `git switch --detach comet-v0.1.3` |
+| Published source | `git switch --detach v0.3.25` | `git switch --detach comet-v0.1.6` |
 | Build on macOS or Linux | `./gradlew --dependency-verification=strict :app:assembleNanoDebug` | `./gradlew --dependency-verification=strict :app:assembleCometDebug` |
 | Debug APK directory | `app/build/outputs/apk/nano/debug/` | `app/build/outputs/apk/comet/debug/` |
 
-On Windows use `.\gradlew.bat` in place of `./gradlew`. Local debug builds use the build machine's debug certificate. Use your app's signed GitHub release for an in-place production update. Maintainers can find the per-product verification and signing procedures in the [shared build's distribution guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.21/docs/DISTRIBUTION.md).
+On Windows use `.\gradlew.bat` in place of `./gradlew`. Local debug builds use the build machine's debug certificate. Use your app's signed GitHub release for an in-place production update. Maintainers can find the per-product verification and signing procedures in the [shared build's distribution guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.25/docs/DISTRIBUTION.md).
 
 ## Privacy, support and licence
 
