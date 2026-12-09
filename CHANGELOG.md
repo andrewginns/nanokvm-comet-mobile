@@ -9,6 +9,12 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.25 (35) and Comet Mobile 0.1.6 (7)
+
+- Show the first character the selected US or UK keyboard cannot type and its position. Edit the draft before sending.
+- Choose **Copy via remote browser** to keep unsupported characters in non-sensitive text. Review the address, type it into an empty remote address bar, then press Enter and copy the text from the page.
+- The address contains the entire draft. Browsers may keep it or send it to a search provider. This option is unavailable for clips Android marks sensitive.
+
 ### NanoKVM Mobile 0.3.24 (34) and Comet Mobile 0.1.5 (6)
 
 - Add **Reconnect on launch** in Settings to open the last successful connection.
