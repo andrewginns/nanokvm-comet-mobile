@@ -886,8 +886,10 @@ internal fun ConsoleScreen(
         val videoAreaHeight = when {
             tabletopHinge != null -> tabletopHinge.first.coerceAtMost(availableHeight)
             !controlsExpanded -> availableHeight
-            presentation == ConsoleControlsPresentation.BottomDock -> fittedVideoHeight
-            reserveCompactVideo -> fittedVideoHeight
+            // Share one pixel boundary. Rounding both halves of a split independently
+            // can put the dock one pixel over the last row of video.
+            presentation == ConsoleControlsPresentation.BottomDock || reserveCompactVideo ->
+                with(density) { fittedVideoHeight.roundToPx().toDp() }
             else -> availableHeight
         }
         val controlsBelowVideo = presentation == ConsoleControlsPresentation.BottomDock ||

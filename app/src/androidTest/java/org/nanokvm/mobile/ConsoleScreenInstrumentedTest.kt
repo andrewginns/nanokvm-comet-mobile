@@ -2603,10 +2603,9 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithContentDescription("Open console controls").performClick()
         val preview = composeRule.onNodeWithTag("remote-preview")
         val controls = composeRule.onNodeWithTag("console-control-sheet")
-        assertTrue(
-            preview.fetchSemanticsNode().boundsInRoot.bottom <=
-                controls.fetchSemanticsNode().boundsInRoot.top,
-        )
+        val pictureBottom = preview.fetchSemanticsNode().boundsInRoot.bottom
+        val dockTop = controls.fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Video bottom $pictureBottom overlaps controls at $dockTop", pictureBottom <= dockTop)
         composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
 
         composeRule.runOnIdle { tabletop.value = true }
