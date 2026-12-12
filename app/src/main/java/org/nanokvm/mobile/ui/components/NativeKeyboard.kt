@@ -15,8 +15,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -35,16 +39,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.launch
 import org.nanokvm.mobile.R
 import org.nanokvm.mobile.runtime.RemoteInputSink
 import org.nanokvm.mobile.runtime.KeyboardLayout
@@ -69,11 +76,14 @@ fun ConsoleKeyboard(
     modifier: Modifier = Modifier,
     contextBoundary: KeyboardContextBoundary? = null,
     correctionContextKey: Any? = null,
+    compact: Boolean = false,
+    expanded: Boolean = false,
+    onToggleExtraKeys: () -> Unit = {},
 ) {
     val consoleColors = LocalConsoleColorScheme.current
     val hideKeyboardDescription = stringResource(R.string.console_hide_native_keyboard)
     var latch by remember { mutableStateOf(ModifierLatch()) }
-    var showFunctionKeys by rememberSaveable { mutableStateOf(false) }
+    var showFunctionKeys by rememberSaveable(visible, compact) { mutableStateOf(false) }
     var imeView by remember { mutableStateOf<NativeImeView?>(null) }
     var recoveryText by remember(correctionContextKey) { mutableStateOf<String?>(null) }
     var showRecovery by remember(correctionContextKey) { mutableStateOf(false) }
@@ -157,145 +167,230 @@ fun ConsoleKeyboard(
     }
     if (!visible) return
 
-    Column(modifier = modifier.fillMaxWidth()) {
-        if (recoveryText != null) {
-            AssistChip(
-                onClick = { showRecovery = true },
-                label = { Text(recoveryTitle) },
-            )
-        }
-        Surface(
-            color = consoleColors.controlSurface,
-            contentColor = consoleColors.onSurface,
-            tonalElevation = 0.dp,
-        ) {
-            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    KeyChip(stringResource(R.string.console_key_escape)) { sendKey(RemoteKey.Escape) }
-                    KeyChip(stringResource(R.string.console_key_tab)) { sendKey(RemoteKey.Tab) }
-                    KeyChip(stringResource(R.string.console_key_enter)) { sendKey(RemoteKey.Enter) }
-                    FilterChip(
-                        selected = layout == KeyboardLayout.Uk,
-                        onClick = {
-                            onLayoutChange(
-                                if (layout == KeyboardLayout.Us) KeyboardLayout.Uk else KeyboardLayout.Us,
-                            )
-                        },
-                        label = {
-                            Text(
-                                stringResource(
-                                    if (layout == KeyboardLayout.Us) {
-                                        R.string.console_keyboard_layout_us
-                                    } else {
-                                        R.string.console_keyboard_layout_uk
-                                    },
-                                ),
-                            )
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        colors = consoleFilterChipColors(),
-                    )
-                    KeyChip(stringResource(R.string.console_key_backspace)) {
-                        sendKey(RemoteKey.Backspace)
-                    }
-                    KeyChip(stringResource(R.string.console_key_delete)) {
-                        sendKey(RemoteKey.Delete)
-                    }
-                    ModifierChip(
-                        stringResource(R.string.console_key_control),
-                        latch.mode(RemoteKey.Control),
-                    ) {
-                        cycleModifier(RemoteKey.Control)
-                    }
-                    ModifierChip(
-                        stringResource(R.string.console_key_alt),
-                        latch.mode(RemoteKey.Alt),
-                    ) {
-                        cycleModifier(RemoteKey.Alt)
-                    }
-                    ModifierChip(
-                        stringResource(R.string.console_key_shift),
-                        latch.mode(RemoteKey.Shift),
-                    ) {
-                        cycleModifier(RemoteKey.Shift)
-                    }
-                    ModifierChip(
-                        stringResource(R.string.console_key_super),
-                        latch.mode(RemoteKey.Super),
-                    ) {
-                        cycleModifier(RemoteKey.Super)
-                    }
-                    KeyChip(stringResource(R.string.console_key_arrow_left)) {
-                        sendKey(RemoteKey.ArrowLeft)
-                    }
-                    KeyChip(stringResource(R.string.console_key_arrow_up)) {
-                        sendKey(RemoteKey.ArrowUp)
-                    }
-                    KeyChip(stringResource(R.string.console_key_arrow_down)) {
-                        sendKey(RemoteKey.ArrowDown)
-                    }
-                    KeyChip(stringResource(R.string.console_key_arrow_right)) {
-                        sendKey(RemoteKey.ArrowRight)
-                    }
-                    KeyChip(stringResource(R.string.console_ctrl_alt_delete), onCtrlAltDelete)
-                    FilterChip(
-                        selected = showFunctionKeys,
-                        onClick = { showFunctionKeys = !showFunctionKeys },
-                        label = { Text(stringResource(R.string.console_function_keys)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        colors = consoleFilterChipColors(),
-                    )
-                    KeyChip(stringResource(R.string.console_view_top)) {
-                        onViewportAction(ViewportAction.FocusTop)
-                    }
-                    KeyChip(stringResource(R.string.console_view_centre)) {
-                        onViewportAction(ViewportAction.Center)
-                    }
-                    KeyChip(stringResource(R.string.console_view_bottom)) {
-                        onViewportAction(ViewportAction.FocusBottom)
-                    }
-                    KeyChip(stringResource(R.string.console_zoom_out_short)) {
-                        onViewportAction(ViewportAction.ZoomOut)
-                    }
-                    KeyChip(stringResource(R.string.console_zoom_in_short)) {
-                        onViewportAction(ViewportAction.ZoomIn)
-                    }
+    val activeModifiers = latch.activeKeys().map { key ->
+        stringResource(
+            when (key) {
+                RemoteKey.Control -> R.string.console_key_control
+                RemoteKey.Alt -> R.string.console_key_alt
+                RemoteKey.Shift -> R.string.console_key_shift
+                else -> R.string.console_key_super
+            },
+        )
+    }.joinToString("+")
+    if (compact && !expanded) {
+        AssistChip(
+            onClick = onToggleExtraKeys,
+            modifier = Modifier.testTag("console-extra-keys").heightIn(min = 48.dp).widthIn(max = 160.dp),
+            label = {
+                Text(
+                    when {
+                        recoveryText != null -> recoveryTitle
+                        activeModifiers.isNotEmpty() -> activeModifiers
+                        else -> stringResource(R.string.console_extra_keys)
+                    },
+                )
+            },
+            colors = AssistChipDefaults.assistChipColors(
+                containerColor = consoleColors.controlSurfaceElevated,
+                labelColor = if (activeModifiers.isEmpty()) consoleColors.onSurface else consoleColors.active,
+            ),
+        )
+        return
+    }
+
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = consoleColors.controlSurface,
+        contentColor = consoleColors.onSurface,
+        tonalElevation = 0.dp,
+    ) {
+        Column(Modifier.padding(vertical = if (compact) 0.dp else 4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (compact) {
                     IconButton(
                         onClick = {
-                            input.releaseAllInput()
-                            onClose()
+                            if (showFunctionKeys) showFunctionKeys = false else onToggleExtraKeys()
                         },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics { contentDescription = hideKeyboardDescription },
+                        modifier = Modifier.size(48.dp),
                     ) {
-                        Icon(Icons.Default.KeyboardHide, contentDescription = null)
+                        Icon(
+                            Icons.Default.KeyboardArrowDown,
+                            stringResource(
+                                if (showFunctionKeys) R.string.console_back_to_shortcuts
+                                else R.string.console_hide_extra_keys,
+                            ),
+                        )
                     }
                 }
-                if (showFunctionKeys) {
-                    Spacer(Modifier.height(4.dp))
+                if (compact && showFunctionKeys) {
+                    FunctionKeyRow(Modifier.weight(1f), ::sendKey)
+                } else {
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 8.dp),
+                            .weight(1f)
+                            .horizontalScroll(scroll)
+                            .padding(horizontal = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        FunctionKeys.forEachIndexed { index, key ->
-                            KeyChip(stringResource(R.string.console_function_key, index + 1)) {
-                                sendKey(key)
-                            }
+                        if (recoveryText != null) {
+                            KeyChip(recoveryTitle) { showRecovery = true }
+                        }
+                        ModifierChip(
+                            stringResource(R.string.console_key_control),
+                            latch.mode(RemoteKey.Control),
+                        ) {
+                            cycleModifier(RemoteKey.Control)
+                        }
+                        ModifierChip(
+                            stringResource(R.string.console_key_alt),
+                            latch.mode(RemoteKey.Alt),
+                        ) {
+                            cycleModifier(RemoteKey.Alt)
+                        }
+                        KeyChip(stringResource(R.string.console_key_escape)) { sendKey(RemoteKey.Escape) }
+                        FilterChip(
+                            selected = layout == KeyboardLayout.Uk,
+                            onClick = {
+                                onLayoutChange(
+                                    if (layout == KeyboardLayout.Us) KeyboardLayout.Uk else KeyboardLayout.Us,
+                                )
+                            },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        if (layout == KeyboardLayout.Us) {
+                                            R.string.console_keyboard_layout_us
+                                        } else {
+                                            R.string.console_keyboard_layout_uk
+                                        },
+                                    ),
+                                )
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            colors = consoleFilterChipColors(),
+                        )
+                        KeyChip(stringResource(R.string.console_key_tab)) { sendKey(RemoteKey.Tab) }
+                        KeyChip(stringResource(R.string.console_key_enter)) { sendKey(RemoteKey.Enter) }
+                        KeyChip(stringResource(R.string.console_key_arrow_left)) {
+                            sendKey(RemoteKey.ArrowLeft)
+                        }
+                        KeyChip(stringResource(R.string.console_key_arrow_up)) {
+                            sendKey(RemoteKey.ArrowUp)
+                        }
+                        KeyChip(stringResource(R.string.console_key_arrow_down)) {
+                            sendKey(RemoteKey.ArrowDown)
+                        }
+                        KeyChip(stringResource(R.string.console_key_arrow_right)) {
+                            sendKey(RemoteKey.ArrowRight)
+                        }
+                        ModifierChip(
+                            stringResource(R.string.console_key_shift),
+                            latch.mode(RemoteKey.Shift),
+                        ) {
+                            cycleModifier(RemoteKey.Shift)
+                        }
+                        ModifierChip(
+                            stringResource(R.string.console_key_super),
+                            latch.mode(RemoteKey.Super),
+                        ) {
+                            cycleModifier(RemoteKey.Super)
+                        }
+                        KeyChip(stringResource(R.string.console_key_backspace)) {
+                            sendKey(RemoteKey.Backspace)
+                        }
+                        KeyChip(stringResource(R.string.console_key_delete)) {
+                            sendKey(RemoteKey.Delete)
+                        }
+                        FilterChip(
+                            selected = showFunctionKeys,
+                            onClick = { showFunctionKeys = !showFunctionKeys },
+                            label = { Text(stringResource(R.string.console_function_keys)) },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                            colors = consoleFilterChipColors(),
+                        )
+                        KeyChip(stringResource(R.string.console_ctrl_alt_delete), onCtrlAltDelete)
+                        KeyChip(stringResource(R.string.console_view_top)) {
+                            onViewportAction(ViewportAction.FocusTop)
+                        }
+                        KeyChip(stringResource(R.string.console_view_centre)) {
+                            onViewportAction(ViewportAction.Center)
+                        }
+                        KeyChip(stringResource(R.string.console_view_bottom)) {
+                            onViewportAction(ViewportAction.FocusBottom)
+                        }
+                        KeyChip(stringResource(R.string.console_zoom_out_short)) {
+                            onViewportAction(ViewportAction.ZoomOut)
+                        }
+                        KeyChip(stringResource(R.string.console_zoom_in_short)) {
+                            onViewportAction(ViewportAction.ZoomIn)
+                        }
+                        IconButton(
+                            onClick = {
+                                input.releaseAllInput()
+                                onClose()
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = hideKeyboardDescription },
+                        ) {
+                            Icon(Icons.Default.KeyboardHide, contentDescription = null)
+                        }
+                    }
+                    if (activeModifiers.isNotEmpty()) {
+                        val release = stringResource(R.string.console_release_modifiers, activeModifiers)
+                        TextButton(
+                            modifier = Modifier.widthIn(max = 132.dp).semantics { contentDescription = release },
+                            onClick = {
+                                latch.activeKeys().forEach { input.key(it, false) }
+                                latch = ModifierLatch()
+                            },
+                        ) {
+                            Text(activeModifiers, color = consoleColors.active)
+                        }
+                    } else if (scroll.canScrollForward || scroll.canScrollBackward) {
+                        val forward = scroll.canScrollForward
+                        IconButton(
+                            onClick = {
+                                scope.launch {
+                                    val next = if (forward) scroll.value + scroll.viewportSize * 4 / 5 else 0
+                                    scroll.animateScrollTo(next.coerceAtMost(scroll.maxValue))
+                                }
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                if (forward) Icons.AutoMirrored.Filled.KeyboardArrowRight
+                                else Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                stringResource(
+                                    if (forward) R.string.console_more_keys else R.string.console_back_to_shortcuts,
+                                ),
+                            )
                         }
                     }
                 }
             }
+            if (showFunctionKeys && !compact) {
+                Spacer(Modifier.height(4.dp))
+                FunctionKeyRow(Modifier.fillMaxWidth(), ::sendKey)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FunctionKeyRow(modifier: Modifier, onKey: (RemoteKey) -> Unit) {
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        FunctionKeys.forEachIndexed { index, key ->
+            KeyChip(stringResource(R.string.console_function_key, index + 1)) { onKey(key) }
         }
     }
 }

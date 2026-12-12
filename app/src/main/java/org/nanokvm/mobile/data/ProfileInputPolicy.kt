@@ -33,9 +33,30 @@ internal object ProfileInputPolicy {
 
     fun boundName(value: String): String = value.take(MAX_NAME_CHARS)
 
-    fun boundHost(value: String): String = value.take(MAX_HOST_CHARS)
+    // Keep one extra character so a paste cannot silently become a different, valid host.
+    fun boundHost(value: String): String = value.take(MAX_HOST_CHARS + 1)
 
     fun boundUsername(value: String): String = value.take(MAX_USERNAME_CHARS)
+
+    data class AddressFields(val host: String, val port: Int)
+
+    /** Offer only an unambiguous origin for review. Never silently change a saved destination. */
+    fun suggestedAddress(input: String): AddressFields? {
+        if (input.length > MAX_HOST_CHARS || !originPattern.matches(input)) return null
+        val endpoint = try {
+            NanoKvmEndpoint.parse(input)
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (!endpoint.isSecure) return null
+        val host = endpoint.baseUrl.host.let { if (':' in it) "[$it]" else it }
+        return AddressFields(host, endpoint.baseUrl.port)
+    }
+
+    private val originPattern = Regex(
+        """(?:https://)?(?:[a-z0-9._-]+|\[[a-f0-9:.]+])(?::[0-9]{1,5})?/?""",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun issue(profile: HostProfile): ProfileInputIssue? {
         if (!validText(profile.id, MAX_ID_CHARS)) return ProfileInputIssue.InvalidId

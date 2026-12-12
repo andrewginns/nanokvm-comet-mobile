@@ -20,6 +20,18 @@ interface RemoteInputSink {
     fun moveAbsolute(x: Int, y: Int, buttons: Set<MouseButton> = emptySet())
     fun moveRelative(deltaX: Int, deltaY: Int, buttons: Set<MouseButton> = emptySet())
     fun mouseButton(button: MouseButton, pressed: Boolean)
+
+    /** Keep a direct press with its target, even when I/O is delayed behind another gesture. */
+    fun pressAbsolute(x: Int, y: Int, button: MouseButton) {
+        moveAbsolute(x, y)
+        mouseButton(button, true)
+    }
+
+    fun clickAbsolute(x: Int, y: Int, button: MouseButton) {
+        pressAbsolute(x, y, button)
+        mouseButton(button, false)
+    }
+
     fun scrollWheel(steps: Int)
     fun scrollHorizontal(steps: Int)
     /** Text is normalized/bounded/chunked; embedded line breaks use Shift+Enter. */

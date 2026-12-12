@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -311,7 +312,73 @@ class RemoteViewportAccessibilityInstrumentedTest {
         }
     }
 
-    private fun renderViewport() {
+    @Test
+    fun rapidDirectTapsUseTheirOwnCoordinatesAndPreserveDoubleClicks() {
+        renderViewport(PointerMode.Direct)
+        composeRule.onNodeWithTag("remote-input-layer").performTouchInput {
+            click(Offset(centerX * 0.6f, centerY))
+            advanceEventTime(110)
+            click(Offset(centerX * 1.4f, centerY))
+            advanceEventTime(110)
+            click(Offset(centerX * 1.4f, centerY))
+        }
+        composeRule.runOnIdle {
+            assertEquals(3, input.absoluteMoves.size)
+            assertTrue(input.absoluteMoves[0].first < HID_ABSOLUTE_MIDPOINT)
+            assertTrue(input.absoluteMoves[1].first > HID_ABSOLUTE_MIDPOINT)
+            assertEquals(input.absoluteMoves[1], input.absoluteMoves[2])
+            assertEquals(List(3) { leftClick }.flatten(), input.mouseButtonEvents)
+        }
+    }
+
+    @Test
+    fun directDragRejectsLetterboxStartsAndReleasesOnCancellation() {
+        renderViewport(PointerMode.Direct, modifier = Modifier.requiredSize(280.dp, 280.dp))
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        layer.performTouchInput {
+            // Start two pixels outside the fitted 16:9 image, then cross touch slop inside it.
+            down(Offset(centerX, centerY - width * 9f / 32f - 2f))
+            moveTo(center)
+            moveTo(Offset(centerX * 1.5f, centerY))
+            up()
+        }
+        composeRule.runOnIdle {
+            assertTrue(input.mouseButtonEvents.isEmpty())
+            assertTrue(input.absoluteMoves.isEmpty())
+        }
+        layer.performTouchInput {
+            down(center)
+            moveTo(Offset(centerX * 1.5f, centerY))
+            moveTo(Offset(centerX * 1.7f, centerY))
+            cancel()
+        }
+        composeRule.runOnIdle {
+            assertTrue(input.absoluteMoves.size >= 2)
+            assertEquals(leftClick, input.mouseButtonEvents)
+        }
+    }
+
+    @Test
+    fun trackpadTapAndLongPressSendExactlyOneClickEach() {
+        renderViewport()
+        composeRule.onNodeWithTag("remote-input-layer").performTouchInput { click() }
+        composeRule.runOnIdle { assertEquals(leftClick, input.mouseButtonEvents) }
+        composeRule.onNodeWithTag("remote-input-layer").performTouchInput { longClick() }
+        composeRule.runOnIdle {
+            assertEquals(
+                leftClick + listOf(MouseButton.Right to true, MouseButton.Right to false),
+                input.mouseButtonEvents,
+            )
+            assertTrue(input.absoluteMoves.isEmpty())
+        }
+    }
+
+    private val leftClick = listOf(MouseButton.Left to true, MouseButton.Left to false)
+
+    private fun renderViewport(
+        mode: PointerMode = PointerMode.Trackpad,
+        modifier: Modifier = Modifier.fillMaxSize(),
+    ) {
         composeRule.setContent {
             NanoKvmTheme {
                 RemoteViewport(
@@ -320,10 +387,10 @@ class RemoteViewportAccessibilityInstrumentedTest {
                     remoteWidth = 1_920,
                     remoteHeight = 1_080,
                     videoSurfaceGeneration = 1L,
-                    pointerMode = PointerMode.Trackpad,
+                    pointerMode = mode,
                     fitRequest = 0,
-                    viewNavigationVisible = true,
-                    modifier = Modifier.fillMaxSize(),
+                    viewNavigationVisible = mode != PointerMode.Direct,
+                    modifier = modifier,
                 )
             }
         }
@@ -349,12 +416,7 @@ class RemoteViewportAccessibilityInstrumentedTest {
         composeRule.onNodeWithTag("remote-input-layer").performTouchInput {
             click(Offset(centerX, centerY))
         }
-        // RemoteViewport also supports double tap, so Compose deliberately defers the single-tap
-        // callback until its double-tap window expires. waitForIdle() does not promise to wait for
-        // that wall-clock pointer timeout on every API level.
-        composeRule.waitUntil(timeoutMillis = 2_000) {
-            input.absoluteMoves.size > moveCountBeforeTap
-        }
+        composeRule.runOnIdle { assertEquals(moveCountBeforeTap + 1, input.absoluteMoves.size) }
     }
 
     private fun viewNavigationPanelBounds(): Rect = composeRule

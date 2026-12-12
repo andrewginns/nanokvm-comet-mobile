@@ -6,9 +6,34 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import org.nanokvm.protocol.CometHid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CometInputTest {
+    @Test fun queuedTapsKeepTheirTargetsAndReleaseBeforeTheNextMotion() = runTest {
+        val sent = mutableListOf<String>()
+        val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})
+        val a = CometHid.absolute(123, 456)
+        val b = CometHid.absolute(789, 321)
+        input.pointer(false, a, pressAfterMove = MouseButton.Left)
+        input.pointer(false, b, pressAfterMove = MouseButton.Left)
+        assertTrue(sent.isEmpty())
+        runCurrent()
+        assertEquals(listOf(a.hex(), "02016c656674", "02006c656674", b.hex(), "02016c656674", "02006c656674"), sent)
+        sent.clear()
+        input.pointer(false, a, pressAfterMove = MouseButton.Left, releaseAfterPress = false)
+        input.pointer(false, b, setOf(MouseButton.Left))
+        input.mouseButton(MouseButton.Left, false)
+        runCurrent()
+        assertEquals(listOf(a.hex(), "02016c656674", b.hex(), "02006c656674"), sent)
+        sent.clear()
+        input.pointer(false, b, pressAfterMove = MouseButton.Left)
+        input.release()
+        runCurrent()
+        assertTrue(sent.isEmpty())
+        input.retire()
+    }
+
     @Test fun releaseStopsPacedTextAndRetirementDropsQueuedKeys() = runTest {
         val sent = mutableListOf<String>()
         val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})

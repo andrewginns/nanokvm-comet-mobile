@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -525,6 +526,14 @@ internal fun ConnectionIssueScreen(
                 Text(stringResource(R.string.connection_issue_edit_action))
             }
             null -> Unit
+        }
+        if (issue.canEdit && issue.primaryRecovery != ConnectionIssueRecovery.EditConnection) {
+            OutlinedButton(
+                onClick = onEditConnection,
+                modifier = Modifier.testTag("connection-issue-edit-action"),
+            ) {
+                Text(stringResource(R.string.connection_issue_edit_action))
+            }
         }
         TextButton(
             onClick = onBack,

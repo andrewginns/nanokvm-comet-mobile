@@ -35,6 +35,16 @@ internal class ContextInvalidatingInputSink(
         delegate.moveRelative(deltaX, deltaY, buttons)
     }
 
+    override fun pressAbsolute(x: Int, y: Int, button: MouseButton) {
+        boundary.invalidate()
+        delegate.pressAbsolute(x, y, button)
+    }
+
+    override fun clickAbsolute(x: Int, y: Int, button: MouseButton) {
+        boundary.invalidate()
+        delegate.clickAbsolute(x, y, button)
+    }
+
     override fun mouseButton(button: MouseButton, pressed: Boolean) {
         if (pressed) boundary.invalidate()
         delegate.mouseButton(button, pressed)

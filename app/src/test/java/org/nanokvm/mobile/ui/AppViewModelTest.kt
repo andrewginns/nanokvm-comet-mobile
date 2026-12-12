@@ -619,6 +619,29 @@ class AppViewModelTest {
     }
 
     @Test
+    fun unreachableDestinationOffersRetryAndEditingBeforePasswordEntry() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val backend = FakeConsoleBackend(
+            trustOutcome = TrustPreflightOutcome.Failed(ConnectionFailure.Unreachable, retryable = true),
+        )
+        val viewModel = viewModel(
+            FakeProfilesRepository(ProfileCatalogState.Ready(listOf(profile))),
+            FakeSavedCredentials(),
+            backend,
+        )
+        advanceUntilIdle()
+        viewModel.prepareConnection(profile)
+        advanceUntilIdle()
+        val issue = viewModel.state.value.screen as AppScreen.ConnectionIssue
+        assertEquals(ConnectionIssueRecovery.Retry, issue.primaryRecovery)
+        assertTrue(issue.canEdit)
+        assertNull(viewModel.state.value.passwordEntryProfile)
+        viewModel.editConnectionIssue()
+        assertEquals(AppScreen.EditProfile(profile, isNew = false), viewModel.state.value.screen)
+        assertEquals(listOf("preflight"), backend.events)
+    }
+
+    @Test
     fun retryIssueRestartsTrustWithoutRetainingPreviousPassword() = runTest(dispatcher) {
         val profile = HostProfile.Default
         val backend = FakeConsoleBackend().apply {

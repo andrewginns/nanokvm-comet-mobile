@@ -41,6 +41,7 @@ import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.RemoteInputSink
 import org.nanokvm.mobile.runtime.VideoSurfaceSink
 import org.nanokvm.mobile.runtime.TrustPreflightOutcome
+import org.nanokvm.mobile.runtime.toInspectionFailure
 import org.nanokvm.mobile.runtime.ApprovedAdministrationDestination
 import org.nanokvm.mobile.runtime.NanoKvmPasswordChangeCoordinator
 import org.nanokvm.mobile.runtime.NanoKvmPasswordChangeLocalFailure
@@ -66,7 +67,11 @@ sealed interface AppScreen {
         val profile: HostProfile,
         val failure: ConnectionFailure,
         val primaryRecovery: ConnectionIssueRecovery?,
-    ) : AppScreen
+    ) : AppScreen {
+        val canEdit: Boolean
+            get() = primaryRecovery == ConnectionIssueRecovery.EditConnection ||
+                failure == ConnectionFailure.Unreachable || failure == ConnectionFailure.TimedOut
+    }
     data class ReviewCertificate(
         val profile: HostProfile,
         val certificate: CertificateDetails,
@@ -656,7 +661,7 @@ class AppViewModel internal constructor(
 
     fun editConnectionIssue() {
         val issue = mutableState.value.screen as? AppScreen.ConnectionIssue ?: return
-        if (issue.primaryRecovery != ConnectionIssueRecovery.EditConnection) return
+        if (!issue.canEdit) return
         val currentProfile = mutableState.value.profiles.firstOrNull { it.id == issue.profile.id }
             ?: issue.profile
         editProfile(currentProfile)
@@ -1558,14 +1563,14 @@ class AppViewModel internal constructor(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
                 if (pendingTrustIntent === intent) {
                     pendingTrustIntent = null
                     mutableState.update {
                         it.copy(
                             screen = initialConnectionIssue(
                                 profile = intent.profile,
-                                failure = ConnectionFailure.CertificateInspectionFailed,
+                                failure = error.toInspectionFailure(),
                                 retryable = true,
                             ),
                         )

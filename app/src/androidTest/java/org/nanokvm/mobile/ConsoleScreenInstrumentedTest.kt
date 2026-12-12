@@ -27,6 +27,9 @@ import androidx.compose.material3.adaptive.Posture
 import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.Alignment
@@ -503,6 +506,77 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
+    fun compactTypingKeepsImeAndVideoAttachedAndYieldsToRecovery() {
+        val flow = backend.session as MutableStateFlow<BackendSession>
+        composeRule.setContent {
+            val session by flow.collectAsState()
+            NanoKvmTheme {
+                // Model the space left after a landscape IME has consumed its insets.
+                Box(Modifier.requiredSize(360.dp, 192.dp).consumeWindowInsets(WindowInsets.safeDrawing)) {
+                    ConsoleScreen(
+                        profile = profile,
+                        session = session,
+                        input = backend,
+                        videoSurface = backend,
+                        features = backend.features,
+                        onDisconnect = { backend.disconnectCalls++ },
+                        sessionDraftOwner = sessionDraftOwner,
+                        clipboardGateway = ClipboardGateway { ClipboardReadResult.Unavailable },
+                        onSharedPasteConsumed = {},
+                        onScrollSensitivityChange = {},
+                        onMjpegFrameDetectionEnabledChange = {},
+                        onPasswordChange = { _, _, password, _ -> password.fill('\u0000') },
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls > 0 }
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.activity.currentFocus?.onCheckIsTextEditor() == true
+        }
+        val editor = composeRule.runOnIdle { composeRule.activity.currentFocus!! }
+        val extra = composeRule.onNodeWithTag("console-extra-keys")
+        val preview = composeRule.onNodeWithTag("remote-preview")
+        val fullHeight = preview.fetchSemanticsNode().boundsInRoot.height
+        composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
+        assertRectsDoNotOverlap(
+            extra.fetchSemanticsNode().boundsInRoot,
+            composeRule.onNodeWithTag("console-quick-actions").fetchSemanticsNode().boundsInRoot,
+            "The compact keyboard controls must have separate hit targets",
+        )
+        extra.assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("console-quick-actions").assertDoesNotExist()
+        composeRule.onNodeWithText("Ctrl").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Hide extra keys").performClick()
+        assertEquals(fullHeight, preview.fetchSemanticsNode().boundsInRoot.height, 1f)
+        composeRule.runOnIdle {
+            assertSame(editor, composeRule.activity.currentFocus)
+            assertTrue(editor.onCreateInputConnection(EditorInfo())!!.commitText("c", 1))
+        }
+        composeRule.waitUntil(timeoutMillis = 2_000) { backend.committedText.isNotEmpty() }
+        composeRule.runOnIdle {
+            assertEquals(listOf(RemoteKey.Control to true, RemoteKey.Control to false), backend.keyEvents)
+            assertEquals(listOf("c" to KeyboardLayout.Us), backend.committedText)
+            assertEquals(1, backend.attachSurfaceCalls)
+            assertEquals(0, backend.detachSurfaceCalls)
+            flow.value = flow.value.copy(connection = ConnectionState.Reconnecting, status = null)
+        }
+        extra.assertDoesNotExist()
+        composeRule.onNodeWithTag("keyboard-accessory").assertDoesNotExist()
+        composeRule.onNodeWithTag("remote-input-layer").assertDoesNotExist()
+        composeRule.onNodeWithTag("stop-reconnect-action").performScrollTo().assertIsDisplayed()
+        composeRule.runOnIdle {
+            flow.value = flow.value.copy(
+                connection = ConnectionState.Failed,
+                status = ConsoleMessage.ConnectionFailed(ConnectionFailure.Unreachable),
+            )
+        }
+        composeRule.onNodeWithTag("retry-connection-action").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("transient-disconnect-action").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun keyboardShortcutsPrecedeViewAndZoomActions() {
         renderConsole()
         composeRule.onNodeWithContentDescription("Show keyboard").performClick()
@@ -518,6 +592,9 @@ class ConsoleScreenInstrumentedTest {
         val accessoryLabels = labels(
             composeRule.onNodeWithTag("keyboard-accessory").fetchSemanticsNode(),
         )
+        composeRule.onNodeWithText("Ctrl").assertIsDisplayed()
+        composeRule.onNodeWithText("Alt").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("More keys").assertIsDisplayed()
         val shortcutIds = listOf(
             R.string.console_key_escape, R.string.console_key_tab, R.string.console_key_enter,
             R.string.console_key_backspace, R.string.console_key_delete, R.string.console_key_control,
@@ -559,6 +636,8 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithContentDescription("Type phone clipboard").performClick()
         composeRule.onNodeWithText("Type phone clipboard?").assertIsDisplayed()
         composeRule.onNodeWithText("safe remote text").assertIsDisplayed()
+        composeRule.onNodeWithText("Tap Send to type into the focused remote field.").assertIsDisplayed()
+        composeRule.onNodeWithText("UTF-8 bytes", substring = true).assertDoesNotExist()
         composeRule.runOnIdle { assertTrue(backend.pastedText.isEmpty()) }
 
         composeRule.onNodeWithTag("clipboard-confirm").performClick()
@@ -1423,7 +1502,7 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
-    fun controlSheetShowsDiagnosticsWithoutResizingOrRecreatingVideoTarget() {
+    fun controlSheetShowsDiagnosticsWithoutShrinkingThePictureOrRecreatingVideoTarget() {
         renderConsole()
         composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls >= 1 }
 
@@ -1469,6 +1548,8 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithText("Connected", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Lab NanoKVM").assertIsDisplayed()
         composeRule.onNodeWithText("H.264 direct", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Drops 7", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Show session details").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Drops 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Stalls 2", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText(
@@ -1476,11 +1557,15 @@ class ConsoleScreenInstrumentedTest {
         ).assertIsDisplayed()
         val previewWithSheet = composeRule.onNodeWithTag("remote-preview")
             .fetchSemanticsNode().boundsInRoot
-        assertEquals(
-            "The overlay sheet must not resize the video viewport",
-            previewBeforeSheet,
-            previewWithSheet,
-        )
+        val fittedHeight = previewBeforeSheet.width * 9f / 16f
+        if (fittedHeight <= previewBeforeSheet.height * 0.5f) {
+            // On tall screens, controls can use the letterbox below a full-width picture.
+            assertEquals(previewBeforeSheet.width, previewWithSheet.width, 1f)
+            assertEquals(fittedHeight, previewWithSheet.height, 1f)
+            assertEquals(previewBeforeSheet.top, previewWithSheet.top, 1f)
+        } else {
+            assertEquals(previewBeforeSheet, previewWithSheet)
+        }
         assertEquals(
             "Opening console chrome must not recreate the video Surface",
             attachCallsBeforeSheet,
@@ -1844,7 +1929,7 @@ class ConsoleScreenInstrumentedTest {
 
         assertTextColor("Reconnecting", DarkConsoleColorScheme.onSurface)
         assertTextColor("Stop reconnecting", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Disconnect", DarkConsoleColorScheme.onActive)
+        assertTextColor("Disconnect", DarkConsoleColorScheme.onSurface)
         composeRule.onNodeWithText("Attempt", substring = true).assertDoesNotExist()
         assertTextColor(
             "Target: ${profile.name} (${profile.authority})",
@@ -1858,14 +1943,14 @@ class ConsoleScreenInstrumentedTest {
         }
         pulse.assertDoesNotExist()
         assertTextColor("Connection failed", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Retry", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Disconnect", DarkConsoleColorScheme.onActive)
+        assertTextColor("Retry", DarkConsoleColorScheme.onActive)
+        assertTextColor("Disconnect", DarkConsoleColorScheme.onSurface)
 
         composeRule.runOnIdle {
             sessionState.value = sessionState.value.copy(connection = ConnectionState.Disconnected)
         }
         assertTextColor("Disconnected", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Retry", DarkConsoleColorScheme.onSurface)
+        assertTextColor("Retry", DarkConsoleColorScheme.onActive)
     }
 
     @Test
@@ -1900,7 +1985,7 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
-    fun lightThemeDisabledLabelledQuickActionUsesReadableConsoleForeground() {
+    fun failedSessionsHideInputAndRetainReadableDisabledControls() {
         val failedSession = backend.session.value.copy(connection = ConnectionState.Failed)
         composeRule.setContent {
             NanoKvmTheme(themeMode = ThemeMode.LIGHT, useDynamicColor = false) {
@@ -1923,12 +2008,14 @@ class ConsoleScreenInstrumentedTest {
             }
         }
 
-        composeRule.onNodeWithTag("console-quick-actions-labelled").assertIsDisplayed()
-        composeRule.onNodeWithTag("console-clipboard-action").assertIsNotEnabled()
-        assertTextColor("Clipboard", DarkConsoleColorScheme.onSurfaceMuted)
-        assertTextContrast("Clipboard", DarkConsoleColorScheme.controlSurfaceElevated)
+        composeRule.onNodeWithTag("console-quick-actions").assertDoesNotExist()
+        composeRule.onNodeWithTag("remote-input-layer").assertDoesNotExist()
+        composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("retry-connection-action").assertIsDisplayed()
 
         composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithContentDescription("Show keyboard").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Type phone clipboard").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("console-pointer-mode-controls").performScrollTo()
         composeRule.onNodeWithContentDescription("Capture input").assertIsNotEnabled()
         assertTextColor("Capture input", DarkConsoleColorScheme.onSurfaceMuted)
@@ -2338,6 +2425,24 @@ class ConsoleScreenInstrumentedTest {
         assertColorNear(TEST_VIDEO_COLOR, window.getPixel(sampleLeft, sampleY))
         assertColorNear(TEST_VIDEO_COLOR, window.getPixel(sampleRight, sampleY))
         assertEquals("A resolution report must not recreate the video Surface", 1, backend.attachSurfaceCalls)
+    }
+
+    @Test
+    fun fitAndImmersiveActionsAreVisibleImmediatelyAndVideoCancelDoesNotApply() {
+        renderConsole()
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Fit view").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Enter full screen").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("console-control-sheet").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Exit full screen").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Video settings").performScrollTo().performClick()
+        composeRule.onNodeWithText("1080p").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("60 fps").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("1080p").assertIsSelected()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.runOnIdle { assertNull(backend.lastVideoSettings) }
     }
 
     @Test
@@ -2790,7 +2895,7 @@ class ConsoleScreenInstrumentedTest {
             .fetchSemanticsNode().boundsInRoot
         val disconnect = composeRule.onNodeWithTag("transient-disconnect-action")
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("Large-text recovery actions must not overlap", retry.bottom <= disconnect.top + 1f)
+        assertRectsDoNotOverlap(retry, disconnect, "Large-text recovery actions must not overlap")
         assertTrue(retry.left >= preview.left - 1f && retry.right <= preview.right + 1f)
         assertTrue(disconnect.left >= preview.left - 1f && disconnect.right <= preview.right + 1f)
 

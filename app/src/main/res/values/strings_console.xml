@@ -5,6 +5,11 @@
     <string name="console_hide_keyboard">Hide keyboard</string>
     <string name="console_keyboard_visible">Visible</string>
     <string name="console_keyboard_hidden">Hidden</string>
+    <string name="console_extra_keys">Extra keys</string>
+    <string name="console_hide_extra_keys">Hide extra keys</string>
+    <string name="console_more_keys">More keys</string>
+    <string name="console_back_to_shortcuts">Back to shortcuts</string>
+    <string name="console_release_modifiers">Release %1$s</string>
     <string name="console_hide_native_keyboard">Hide native keyboard</string>
     <string name="console_open_controls">Open console controls</string>
     <string name="console_close_controls">Close controls</string>
@@ -41,8 +46,8 @@
     <string name="console_failure_request_rejected">NanoKVM rejected the request.</string>
     <string name="console_failure_unsupported_application_version">This NanoKVM application version is unsupported; version 2.3.2 or newer is required.</string>
     <string name="console_failure_protocol_error">NanoKVM returned an invalid protocol response.</string>
-    <string name="console_failure_timed_out">The NanoKVM connection timed out.</string>
-    <string name="console_failure_unreachable">Could not reach the NanoKVM.</string>
+    <string name="console_failure_timed_out">The NanoKVM connection timed out. Check the address, port and network.</string>
+    <string name="console_failure_unreachable">Could not reach the NanoKVM. Check the address, port and network.</string>
     <string name="console_failure_unexpected">The NanoKVM connection stopped unexpectedly. Please try again.</string>
 
     <string name="console_stream_webrtc">WebRTC</string>
@@ -124,6 +129,8 @@
     <string name="console_hide_view_pad">Hide view pad</string>
     <string name="console_dock_view_pad">Dock view pad</string>
     <string name="console_scroll_sensitivity_value">Scroll sensitivity %1$s</string>
+    <string name="console_show_details">Show session details</string>
+    <string name="console_hide_details">Hide session details</string>
     <string name="console_fit_view">Fit view</string>
     <string name="console_view_fit_label">Fit</string>
     <string name="console_view_actual_size_label">1:1</string>
@@ -175,7 +182,7 @@
     </plurals>
     <string name="console_clipboard_sensitive_hidden">Sensitive clipboard text is hidden</string>
     <string name="console_clipboard_edit_label">Text to send</string>
-    <string name="console_clipboard_edit_hint">Edit the text before sending. Nothing is typed until you tap Send.</string>
+    <string name="console_clipboard_edit_hint">Tap Send to type into the focused remote field.</string>
     <string name="console_clipboard_edit_too_long">That edit exceeds %1$d UTF-8 bytes and was not kept. Shorten the text before sending.</string>
     <plurals name="console_clipboard_unsupported">
         <item quantity="one">This keyboard layout can’t type %2$s at character %3$d. Edit the text to send it directly.</item>
@@ -191,7 +198,7 @@
     <string name="console_clipboard_send_address">Send address</string>
     <string name="console_clipboard_reveal_sensitive">Reveal text</string>
     <string name="console_clipboard_hide_sensitive">Hide text</string>
-    <string name="console_clipboard_hid_explanation">NanoKVM will type this as keyboard input into the currently focused remote field. Text is processed in chunks of at most 1,024 UTF-8 bytes as one cancellable operation. It is not a shared or bidirectional clipboard.</string>
+    <string name="console_clipboard_hid_explanation">NanoKVM types into the focused field in chunks of up to 1,024 bytes. You can stop typing at any time.</string>
     <string name="console_clipboard_type_remote">Send</string>
     <string name="console_clipboard_warning_newline">Line breaks will be typed as Shift+Enter. The remote application decides how that shortcut behaves.</string>
     <string name="console_clipboard_warning_tab">Contains tabs that may move remote focus.</string>
@@ -205,6 +212,7 @@
     <string name="console_clipboard_session_changed">The NanoKVM session changed. Review the clipboard destination again.</string>
 
     <!-- Video settings -->
+    <string name="console_video_preference">%1$s · %2$s</string>
     <string name="console_transport">Transport</string>
     <string name="console_applied_transport">Currently applied: %1$s</string>
     <string name="console_transport_auto">Auto</string>

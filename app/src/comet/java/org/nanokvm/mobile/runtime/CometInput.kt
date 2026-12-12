@@ -96,7 +96,13 @@ internal class CometInput(
         enqueue { owner -> runCurrent(owner) { buttonNow(button.webName(), down) } }
     }
 
-    fun pointer(relative: Boolean, motion: ByteString? = null, held: Set<MouseButton> = emptySet()) {
+    fun pointer(
+        relative: Boolean,
+        motion: ByteString? = null,
+        held: Set<MouseButton> = emptySet(),
+        pressAfterMove: MouseButton? = null,
+        releaseAfterPress: Boolean = true,
+    ) {
         enqueue { owner ->
             if (!synchronized(lock) { current(owner) }) return@enqueue
             if (relativeOutput != relative) {
@@ -106,6 +112,10 @@ internal class CometInput(
             runCurrent(owner) {
                 held.forEach { buttonNow(it.webName(), true) }
                 motion?.let(::emit)
+                pressAfterMove?.webName()?.takeUnless(buttons::contains)?.let { name ->
+                    buttonNow(name, true)
+                    if (releaseAfterPress) buttonNow(name, false)
+                }
             }
         }
     }

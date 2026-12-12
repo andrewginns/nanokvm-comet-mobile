@@ -9,6 +9,14 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.26 (36) and Comet Mobile 0.1.7 (8)
+
+- Send each tap immediately at its own position. Rapid taps and the start of a drag keep their targets when input queues up.
+- Keep the remote image visible while typing in landscape. Use **Extra keys** for shortcuts, with Ctrl and Alt first. A lost connection makes room for recovery actions.
+- Move **Add** above saved connections. Large text gets full-width connection buttons and more room for the address.
+- Review a pasted HTTPS address before filling the host and port. Fix invalid fields in place, sign in with the keyboard’s Go key and retry or edit unreachable connections.
+- Find **Fit view** and **Enter full screen** together in Controls. Open session details on demand. Review video choices without sideways scrolling and check the clipboard destination before sending.
+
 ### NanoKVM Mobile 0.3.25 (35) and Comet Mobile 0.1.6 (7)
 
 - Show the first character the selected US or UK keyboard cannot type and its position. Edit the draft before sending.

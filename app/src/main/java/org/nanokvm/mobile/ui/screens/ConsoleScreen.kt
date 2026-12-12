@@ -9,7 +9,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,9 +36,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
@@ -104,6 +104,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.focus.FocusRequester
@@ -131,6 +132,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_EXPANDED_LOWER_BOUND
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_MEDIUM_LOWER_BOUND
@@ -545,6 +547,7 @@ internal fun ConsoleScreen(
         pendingPowerAction = null
         disconnectConfirmationVisible = false
         if (!session.connection.isSessionUsable) {
+            keyboardVisible = false
             if (
                 pointerMode == PointerMode.Captured ||
                 pointerCaptureController.state != PointerCaptureState.Idle
@@ -716,7 +719,8 @@ internal fun ConsoleScreen(
             pointerCaptureController.request()
         }
     }
-    val toggleKeyboard = {
+    val toggleKeyboard = toggle@{
+        if (!session.connection.isSessionUsable) return@toggle
         val showing = !keyboardVisible
         keyboardVisible = showing
         if (showing) {
@@ -888,6 +892,10 @@ internal fun ConsoleScreen(
         }
         val controlsBelowVideo = presentation == ConsoleControlsPresentation.BottomDock ||
             reserveCompactVideo || dockTabletopTools
+        // Measure after IME insets. The bottom half of a tabletop fold has its own toolbar.
+        val typing = keyboardVisible && session.connection.isSessionUsable
+        val compactTyping = typing && !dockTabletopTools && availableHeight < 220.dp
+        var extraKeysExpanded by remember(compactTyping) { mutableStateOf(false) }
         val consoleContentState = ConsoleContentState(
             destinationName = profile.name.ifBlank { profile.authority },
             authority = profile.authority,
@@ -900,10 +908,14 @@ internal fun ConsoleScreen(
             pointerCaptureController = pointerCaptureController,
             fitRequest = fitRequest,
             scrollSensitivity = scrollSensitivity,
-            keyboardVisible = keyboardVisible,
+            keyboardVisible = typing,
+            compactTyping = compactTyping,
+            extraKeysExpanded = extraKeysExpanded,
+            onToggleExtraKeys = { extraKeysExpanded = !extraKeysExpanded },
             keyboardLayout = keyboardLayout,
-            viewNavigationVisible = viewNavigationVisible && !(controlsExpanded && controlsBelowVideo),
-            quickActionsVisible = !controlsExpanded && !dockTabletopTools,
+            viewNavigationVisible = viewNavigationVisible && !compactTyping && session.connection.isSessionUsable &&
+                !(controlsExpanded && controlsBelowVideo),
+            quickActionsVisible = !controlsExpanded && !dockTabletopTools && !extraKeysExpanded,
             showQuickActionLabels = !compactWidth &&
                 availableHeight.value >= COMPACT_PORTRAIT_MIN_HEIGHT_DP &&
                 LocalDensity.current.fontScale < LARGE_TEXT_LAYOUT_FONT_SCALE,
@@ -1163,7 +1175,7 @@ internal fun ConsoleScreen(
                             ConsoleControlSideSurface(modifier = Modifier.fillMaxSize()) {
                                 controlsContent(Modifier.fillMaxSize())
                             }
-                        } else {
+                        } else if (session.connection.isSessionUsable) {
                             TabletopQuickControls(
                                 state = consoleContentState,
                                 showViewPad = viewNavigationVisible,
@@ -1604,6 +1616,9 @@ private data class ConsoleContentState(
     val fitRequest: Int,
     val scrollSensitivity: Float,
     val keyboardVisible: Boolean,
+    val compactTyping: Boolean,
+    val extraKeysExpanded: Boolean,
+    val onToggleExtraKeys: () -> Unit,
     val keyboardLayout: KeyboardLayout,
     val viewNavigationVisible: Boolean,
     val quickActionsVisible: Boolean,
@@ -1628,43 +1643,32 @@ private fun ConsoleMainContent(
     state: ConsoleContentState,
     keyboard: @Composable () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize()) {
-        ConsoleBody(
-            modifier = Modifier.fillMaxSize(),
-            destinationName = state.destinationName,
-            authority = state.authority,
-            session = state.session,
-            input = state.input,
-            videoSurface = state.videoSurface,
-            pointerMode = state.pointerMode,
-            pointerCaptureController = state.pointerCaptureController,
-            fitRequest = state.fitRequest,
-            scrollSensitivity = state.scrollSensitivity,
-            keyboardVisible = state.keyboardVisible,
-            viewNavigationVisible = state.viewNavigationVisible,
-            quickActionsVisible = state.quickActionsVisible,
-            showQuickActionLabels = state.showQuickActionLabels,
-            viewportCommand = state.viewportCommand,
-            onKeyboard = state.onKeyboard,
-            onClipboard = state.onClipboard,
-            onOpenControls = state.onOpenControls,
-            onRetryConnection = state.onRetryConnection,
-            onStopReconnect = state.onStopReconnect,
-            onDisconnect = state.onDisconnect,
-            keyboard = keyboard,
-        )
-        if (state.quickActionsVisible && !state.viewNavigationVisible) {
-            ConsoleQuickActions(
-                session = state.session,
-                keyboardVisible = state.keyboardVisible,
-                showLabels = state.showQuickActionLabels,
-                onKeyboard = state.onKeyboard,
-                onClipboard = state.onClipboard,
-                onOpenControls = state.onOpenControls,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 8.dp, end = 8.dp),
-            )
-        }
-    }
+    ConsoleBody(
+        modifier = Modifier.fillMaxSize(),
+        destinationName = state.destinationName,
+        authority = state.authority,
+        session = state.session,
+        input = state.input,
+        videoSurface = state.videoSurface,
+        pointerMode = state.pointerMode,
+        pointerCaptureController = state.pointerCaptureController,
+        fitRequest = state.fitRequest,
+        scrollSensitivity = state.scrollSensitivity,
+        keyboardVisible = state.keyboardVisible,
+        compactTyping = state.compactTyping,
+        extraKeysExpanded = state.extraKeysExpanded,
+        viewNavigationVisible = state.viewNavigationVisible,
+        quickActionsVisible = state.quickActionsVisible,
+        showQuickActionLabels = state.showQuickActionLabels,
+        viewportCommand = state.viewportCommand,
+        onKeyboard = state.onKeyboard,
+        onClipboard = state.onClipboard,
+        onOpenControls = state.onOpenControls,
+        onRetryConnection = state.onRetryConnection,
+        onStopReconnect = state.onStopReconnect,
+        onDisconnect = state.onDisconnect,
+        keyboard = keyboard,
+    )
 }
 
 @Composable
@@ -1680,6 +1684,8 @@ private fun ConsoleBody(
     fitRequest: Int,
     scrollSensitivity: Float,
     keyboardVisible: Boolean,
+    compactTyping: Boolean,
+    extraKeysExpanded: Boolean,
     viewNavigationVisible: Boolean,
     quickActionsVisible: Boolean,
     showQuickActionLabels: Boolean,
@@ -1693,14 +1699,16 @@ private fun ConsoleBody(
     keyboard: @Composable () -> Unit,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
-    Column(modifier) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    val compactKeysClosed = compactTyping && !extraKeysExpanded
+    ViewportWithKeyboard(modifier, keyboardVisible, compactKeysClosed, keyboard) {
+        Box(Modifier.fillMaxSize()) {
             RemoteViewport(
                 input = input,
                 videoSurface = videoSurface,
                 remoteWidth = session.remoteWidth,
                 remoteHeight = session.remoteHeight,
                 inputGeneration = session.sessionGeneration,
+                inputEnabled = session.connection.isSessionUsable,
                 videoSurfaceGeneration = session.videoSurfaceGeneration,
                 pointerMode = pointerMode,
                 pointerCaptureController = pointerCaptureController,
@@ -1721,11 +1729,25 @@ private fun ConsoleBody(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+            if (quickActionsVisible && !viewNavigationVisible && session.connection.isSessionUsable) {
+                ConsoleQuickActions(
+                    session = session,
+                    keyboardVisible = keyboardVisible,
+                    showLabels = showQuickActionLabels,
+                    onKeyboard = onKeyboard,
+                    onClipboard = onClipboard,
+                    onOpenControls = onOpenControls,
+                    modifier = Modifier
+                        .align(if (compactKeysClosed) Alignment.CenterEnd else Alignment.BottomEnd)
+                        .padding(end = 8.dp, bottom = if (compactKeysClosed) 0.dp else 8.dp),
+                )
+            }
             if (!session.connection.isSessionUsable) {
                 Card(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(24.dp)
+                        .padding(12.dp)
+                        .widthIn(max = 560.dp)
                         .testTag("console-transient-status")
                         .semantics { liveRegion = LiveRegionMode.Polite },
                     colors = CardDefaults.cardColors(
@@ -1736,9 +1758,9 @@ private fun ConsoleBody(
                     Column(
                         modifier = Modifier
                             .verticalScroll(rememberScrollState())
-                            .padding(18.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
@@ -1765,17 +1787,24 @@ private fun ConsoleBody(
                             color = consoleColors.onSurfaceMuted,
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        if (session.connection != ConnectionState.Reconnecting || session.status == ConsoleMessage.NoHdmiSignal) {
+                        val reason = when {
+                            session.status != null && session.status != ConsoleMessage.ConnectedToNanoKvm ->
+                                session.status.displayText()
+                            session.connection == ConnectionState.Connecting ->
+                                stringResource(R.string.console_waiting_for_video)
+                            else -> null
+                        }
+                        if (reason != null) {
                             Text(
-                                session.status?.displayText()
-                                    ?: stringResource(R.string.console_waiting_for_video),
+                                reason,
                                 color = consoleColors.onSurfaceMuted,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             when (session.connection) {
                                 ConnectionState.Reconnecting -> OutlinedButton(
@@ -1789,11 +1818,12 @@ private fun ConsoleBody(
                                 }
                                 ConnectionState.Failed,
                                 ConnectionState.Disconnected,
-                                -> OutlinedButton(
+                                -> Button(
                                     onClick = onRetryConnection,
                                     modifier = Modifier.testTag("retry-connection-action"),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = consoleColors.onSurface,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = consoleColors.active,
+                                        contentColor = consoleColors.onActive,
                                     ),
                                 ) {
                                     Text(
@@ -1811,21 +1841,26 @@ private fun ConsoleBody(
                                 ConnectionState.Degraded,
                                 -> Unit
                             }
-                            Button(
+                            OutlinedButton(
                                 onClick = onDisconnect,
                                 modifier = Modifier.testTag("transient-disconnect-action"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = consoleColors.active,
-                                    contentColor = consoleColors.onActive,
-                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = consoleColors.onSurface),
                             ) {
                                 Text(stringResource(R.string.console_disconnect))
+                            }
+                            if (quickActionsVisible) {
+                                IconButton(
+                                    onClick = onOpenControls,
+                                    modifier = Modifier.testTag("console-controls-action"),
+                                ) {
+                                    Icon(Icons.Default.Settings, stringResource(R.string.console_open_controls))
+                                }
                             }
                         }
                     }
                 }
             }
-            Column(
+            if (session.connection.isSessionUsable && !compactTyping) Column(
                 modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -1866,7 +1901,8 @@ private fun ConsoleBody(
                         }
                     }
                 }
-                session.lastActionFeedback?.let { feedback ->
+                val feedback = session.lastActionFeedback
+                if (feedback != null && feedback.content != ConsoleMessage.VideoSettingsApplied) {
                     val feedbackGeneration = if (feedback.content is ConsoleMessage.AdministrationReconnectResult) {
                         0L
                     } else {
@@ -1904,7 +1940,43 @@ private fun ConsoleBody(
                 }
             }
         }
-        keyboard()
+    }
+}
+
+/**
+ * Measure the accessory first. Keep the native text editor and TextureView in the same
+ * composition slots as IME insets change. Moving the editor would detach it and hide the IME.
+ */
+@Composable
+private fun ViewportWithKeyboard(
+    modifier: Modifier,
+    keyboardVisible: Boolean,
+    compactKeysClosed: Boolean,
+    keyboard: @Composable () -> Unit,
+    viewport: @Composable () -> Unit,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            viewport()
+            Box { keyboard() }
+        },
+    ) { children, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        // Three 48 dp actions and the edge insets stay clear of the Extra keys button.
+        val keysWidth = if (compactKeysClosed) (width - 168.dp.roundToPx()).coerceAtLeast(0) else width
+        val keys = children[1].measure(Constraints(maxWidth = keysWidth, maxHeight = height))
+        val previewHeight = if (!keyboardVisible || compactKeysClosed) height else height - keys.height
+        val preview = children[0].measure(Constraints.fixed(width, previewHeight))
+        layout(width, height) {
+            preview.placeRelative(0, 0)
+            if (compactKeysClosed) {
+                keys.placeRelative(8.dp.roundToPx(), (height - keys.height) / 2)
+            } else {
+                keys.placeRelative(0, height - keys.height)
+            }
+        }
     }
 }
 
@@ -1915,6 +1987,9 @@ private fun ConsoleKeyboardContent(state: ConsoleContentState) {
         contextBoundary = state.keyboardContextBoundary,
         correctionContextKey = state.correctionContextKey,
         visible = state.keyboardVisible,
+        compact = state.compactTyping,
+        expanded = state.extraKeysExpanded,
+        onToggleExtraKeys = state.onToggleExtraKeys,
         releaseGeneration = state.session.inputReleaseGeneration,
         interceptLocalEscape = state.immersiveMode,
         onLocalEscape = state.onExitImmersive,
@@ -2252,40 +2327,57 @@ private fun ClipboardPasteDialog(
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Text(
-                    stringResource(
-                        R.string.console_clipboard_size,
-                        pluralStringResource(
-                            R.plurals.console_clipboard_character_count,
-                            payload.characterCount,
-                            payload.characterCount,
-                        ),
-                        pluralStringResource(
-                            R.plurals.console_clipboard_utf8_byte_count,
-                            payload.utf8ByteCount,
-                            payload.utf8ByteCount,
-                        ),
-                        pluralStringResource(
-                            R.plurals.console_clipboard_chunk_count,
-                            payload.chunkCount,
-                            payload.chunkCount,
-                        ),
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
+                val characterCount = pluralStringResource(
+                    R.plurals.console_clipboard_character_count,
+                    payload.characterCount,
+                    payload.characterCount,
                 )
-                Text(
-                    stringResource(
-                        R.string.console_clipboard_keyboard_layout,
+                val transferDetails = payload.chunkCount > 1 || useBrowser
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
                         stringResource(
-                            if (keyboardLayout == KeyboardLayout.Us) {
-                                R.string.console_keyboard_layout_us
-                            } else {
-                                R.string.console_keyboard_layout_uk
-                            },
+                            R.string.console_clipboard_keyboard_layout,
+                            stringResource(
+                                if (keyboardLayout == KeyboardLayout.Us) {
+                                    R.string.console_keyboard_layout_us
+                                } else {
+                                    R.string.console_keyboard_layout_uk
+                                },
+                            ),
                         ),
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                )
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    if (!transferDetails) {
+                        Text(
+                            characterCount,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (transferDetails) {
+                    Text(
+                        stringResource(
+                            R.string.console_clipboard_size,
+                            characterCount,
+                            pluralStringResource(
+                                R.plurals.console_clipboard_utf8_byte_count,
+                                payload.utf8ByteCount,
+                                payload.utf8ByteCount,
+                            ),
+                            pluralStringResource(
+                                R.plurals.console_clipboard_chunk_count,
+                                payload.chunkCount,
+                                payload.chunkCount,
+                            ),
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
                 if (useBrowser) {
                     Text(
                         stringResource(R.string.console_clipboard_browser_steps),
@@ -2367,7 +2459,7 @@ private fun ClipboardPasteDialog(
                             autoCorrectEnabled = false,
                             keyboardType = if (payload.isSensitive) KeyboardType.Password else KeyboardType.Text,
                         ),
-                        minLines = 3,
+                        minLines = 2,
                         maxLines = 6,
                     )
                     if (offerBrowser) {
@@ -2413,7 +2505,7 @@ private fun ClipboardPasteDialog(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                if (!useBrowser) {
+                if (!useBrowser && (payload.chunkCount > 1 || previewHidden)) {
                     Text(
                         stringResource(R.string.console_clipboard_hid_explanation),
                         style = MaterialTheme.typography.bodySmall,
@@ -2584,12 +2676,8 @@ private fun ConsoleControlContent(
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        SheetAction(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            stringResource(R.string.console_close_controls),
-            onClose,
-            modifier = Modifier.focusRequester(closeFocus),
-        )
+        SideSessionStatus(profile, session, closeFocus, onClose)
+        ViewActions(immersiveMode, onFit, onImmersiveMode)
         SheetToggle(
             Icons.Default.Keyboard,
             stringResource(
@@ -2601,6 +2689,7 @@ private fun ConsoleControlContent(
             ),
             keyboardVisible,
             onKeyboard,
+            enabled = session.connection.isSessionUsable,
         )
         val pasteProgress = session.pasteProgress
         SheetAction(
@@ -2619,6 +2708,7 @@ private fun ConsoleControlContent(
                 )
             },
             onClipboard,
+            enabled = session.connection.isSessionUsable || pasteProgress != null,
         )
         PointerModeChoices(
             selected = pointerMode,
@@ -2637,7 +2727,7 @@ private fun ConsoleControlContent(
             viewNavigationVisible,
             onViewNavigation,
         )
-        MouseClickControls(onMouseClick)
+        if (session.connection.isSessionUsable) MouseClickControls(onMouseClick)
         if (!applianceControls && pointerMode == PointerMode.Trackpad) {
             SheetAction(
                 Icons.Default.OpenWith,
@@ -2646,7 +2736,6 @@ private fun ConsoleControlContent(
                 enabled = session.connection.isSessionUsable,
             )
         }
-        SideSessionStatus(profile, session)
         SheetAction(
             Icons.Default.Refresh,
             stringResource(
@@ -2655,23 +2744,6 @@ private fun ConsoleControlContent(
             ),
             onReconnect,
             enabled = session.connection != ConnectionState.Reconnecting,
-        )
-        SheetAction(
-            Icons.Default.FitScreen,
-            stringResource(
-                if (immersiveMode) R.string.console_exit_immersive else R.string.console_enter_immersive,
-            ),
-            onImmersiveMode,
-        )
-        SheetAction(
-            Icons.Default.LinkOff,
-            stringResource(R.string.console_disconnect),
-            onDisconnect,
-        )
-        SheetAction(
-            Icons.Default.FitScreen,
-            stringResource(R.string.console_fit_view),
-            onFit,
         )
         SheetAction(
             Icons.Default.OpenWith,
@@ -2703,6 +2775,11 @@ private fun ConsoleControlContent(
                 scrollSensitivity.formatZoom(),
             ),
             onScrollSettings,
+        )
+        SheetAction(
+            Icons.Default.LinkOff,
+            stringResource(R.string.console_disconnect),
+            onDisconnect,
         )
     }
 }
@@ -2856,43 +2933,117 @@ private fun MouseClickButton(label: String, tag: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SideSessionStatus(profile: HostProfile, session: BackendSession) {
+private fun ViewActions(immersiveMode: Boolean, onFit: () -> Unit, onImmersiveMode: () -> Unit) {
+    val colors = LocalConsoleColorScheme.current
+    val fitLabel = stringResource(R.string.console_fit_view)
+    val fullScreenLabel = stringResource(
+        if (immersiveMode) R.string.console_exit_immersive else R.string.console_enter_immersive,
+    )
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        maxItemsInEachRow = if (LocalDensity.current.fontScale >= LARGE_TEXT_LAYOUT_FONT_SCALE) 1 else 2,
+    ) {
+        OutlinedButton(
+            onClick = onFit,
+            modifier = Modifier.weight(0.4f).heightIn(min = 48.dp).semantics { contentDescription = fitLabel },
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            Icon(Icons.Default.FitScreen, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(fitLabel)
+        }
+        OutlinedButton(
+            onClick = onImmersiveMode,
+            modifier = Modifier.weight(0.6f).heightIn(min = 48.dp).semantics { contentDescription = fullScreenLabel },
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            Icon(
+                if (immersiveMode) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(fullScreenLabel)
+        }
+    }
+}
+
+@Composable
+private fun SideSessionStatus(
+    profile: HostProfile,
+    session: BackendSession,
+    closeFocus: FocusRequester,
+    onClose: () -> Unit,
+) {
+    var details by rememberSaveable(profile.id) { mutableStateOf(false) }
     val consoleColors = LocalConsoleColorScheme.current
     val connectionStatus = connectionLabel(session.connection)
-    val statusSummary = sessionStatusSummary(session)
+    val statusSummary = if (details) sessionStatusSummary(session) else session.streamLabel.displayText()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("console-status-summary")
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = sessionStatusIcon(session.connection),
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = sessionStatusColor(session),
-            )
-            Text(
-                profile.name,
-                style = MaterialTheme.typography.labelLarge,
-                color = consoleColors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose, modifier = Modifier.focusRequester(closeFocus)) {
+                Icon(Icons.Default.Close, stringResource(R.string.console_close_controls))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    profile.name.ifBlank { profile.authority },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = consoleColors.onSurface,
+                    maxLines = if (details) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = sessionStatusIcon(session.connection),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = sessionStatusColor(session),
+                    )
+                    Text(
+                        listOf(connectionStatus, statusSummary)
+                            .filter(String::isNotBlank)
+                            .joinToString(stringResource(R.string.console_status_separator)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = consoleColors.onSurfaceMuted,
+                        modifier = Modifier.testTag("console-connection-status-label"),
+                    )
+                }
+            }
+            IconButton(onClick = { details = !details }) {
+                Icon(
+                    Icons.Default.Info,
+                    stringResource(if (details) R.string.console_hide_details else R.string.console_show_details),
+                    tint = if (details) consoleColors.active else consoleColors.onSurface,
+                )
+            }
         }
+        if (!details) return@Column
         Text(
-            listOf(connectionStatus, statusSummary)
-                .filter(String::isNotBlank)
-                .joinToString(stringResource(R.string.console_status_separator)),
+            profile.authority,
             style = MaterialTheme.typography.labelSmall,
             color = consoleColors.onSurfaceMuted,
-            modifier = Modifier.testTag("console-connection-status-label"),
         )
+        if (session.lastActionFeedback?.content == ConsoleMessage.VideoSettingsApplied) {
+            Text(
+                stringResource(R.string.console_message_video_settings_applied),
+                style = MaterialTheme.typography.labelSmall,
+                color = consoleColors.onSurfaceMuted,
+            )
+        }
         val applicationVersion = session.deviceStatus.applicationVersion.takeIf(String::isNotBlank)
         val hardwareVersion = session.deviceStatus.hardwareVersion?.takeIf(String::isNotBlank)
         val deviceDetails = listOfNotNull(
@@ -3018,14 +3169,21 @@ private fun SheetToggle(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
+    val tint = when {
+        !enabled -> consoleColors.onSurfaceMuted
+        selected -> consoleColors.active
+        else -> consoleColors.onSurface
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .toggleable(
                 value = selected,
+                enabled = enabled,
                 role = Role.Switch,
                 onValueChange = { onClick() },
             )
@@ -3037,13 +3195,13 @@ private fun SheetToggle(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) consoleColors.active else consoleColors.onSurface,
+            tint = tint,
         )
         Text(
             label,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) consoleColors.active else consoleColors.onSurface,
+            color = tint,
         )
     }
 }
@@ -3156,7 +3314,21 @@ private fun VideoSettingsDialog(
                         modifier = Modifier.testTag("video-fallback-detail"),
                     )
                 }
-                TransportChoiceRow(transport) { transport = it }
+                ChoiceRow(
+                    stringResource(R.string.console_transport),
+                    VideoTransportPreference.entries,
+                    transport,
+                    { preference ->
+                        stringResource(
+                            when (preference) {
+                                VideoTransportPreference.Auto -> R.string.console_transport_auto
+                                VideoTransportPreference.WEBRTC -> R.string.console_transport_webrtc
+                                VideoTransportPreference.H264 -> R.string.console_transport_h264
+                                VideoTransportPreference.MJPEG -> R.string.console_transport_mjpeg
+                            },
+                        )
+                    },
+                ) { transport = it }
                 if (supportsManualResolution) {
                     ChoiceRow(
                         stringResource(R.string.console_resolution),
@@ -3255,56 +3427,21 @@ private fun VideoSettingsDialog(
 }
 
 @Composable
-private fun TransportChoiceRow(
-    selected: VideoTransportPreference,
-    onSelect: (VideoTransportPreference) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.console_transport), style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            VideoTransportPreference.entries.forEach { preference ->
-                FilterChip(
-                    selected = preference == selected,
-                    onClick = { onSelect(preference) },
-                    label = {
-                        Text(
-                            when (preference) {
-                                VideoTransportPreference.Auto -> {
-                                    stringResource(R.string.console_transport_auto)
-                                }
-                                VideoTransportPreference.WEBRTC -> {
-                                    stringResource(R.string.console_transport_webrtc)
-                                }
-                                VideoTransportPreference.H264 -> {
-                                    stringResource(R.string.console_transport_h264)
-                                }
-                                VideoTransportPreference.MJPEG -> {
-                                    stringResource(R.string.console_transport_mjpeg)
-                                }
-                            },
-                        )
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChoiceRow(
+private fun <T> ChoiceRow(
     title: String,
-    choices: List<Int>,
-    selected: Int,
-    label: @Composable (Int) -> String,
-    onSelect: (Int) -> Unit,
+    choices: List<T>,
+    selected: T,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            stringResource(R.string.console_video_preference, title, label(selected)),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             choices.forEach { choice ->

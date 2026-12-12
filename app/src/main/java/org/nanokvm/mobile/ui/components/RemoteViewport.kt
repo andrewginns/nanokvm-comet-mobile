@@ -103,6 +103,7 @@ import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
 import org.nanokvm.mobile.ui.viewport.FloatPoint
 import org.nanokvm.mobile.ui.viewport.FloatRect
 import org.nanokvm.mobile.ui.viewport.FloatSize
+import org.nanokvm.mobile.ui.viewport.HidAbsolutePoint
 import org.nanokvm.mobile.ui.viewport.RemotePoint
 import org.nanokvm.mobile.ui.viewport.ViewportTransform
 import org.nanokvm.mobile.ui.viewport.ViewportScaleMode
@@ -130,6 +131,7 @@ fun RemoteViewport(
     fitRequest: Int,
     modifier: Modifier = Modifier,
     inputGeneration: Long = 0,
+    inputEnabled: Boolean = true,
     viewNavigationVisible: Boolean = false,
     keyboardVisible: Boolean = false,
     viewportCommand: ViewportCommand? = null,
@@ -215,21 +217,18 @@ fun RemoteViewport(
         }
     }
 
-    fun absoluteAt(offset: Offset, buttons: Set<MouseButton> = emptySet()): Boolean {
-        val point = transformState.value.screenToRemote(FloatPoint(offset.x, offset.y)) ?: return false
+    fun directTarget(offset: Offset): HidAbsolutePoint? {
+        val point = transformState.value.screenToRemote(FloatPoint(offset.x, offset.y)) ?: return null
         lastDirectAnchor = point
         accessibilityPointer = point
         lastDirectAnchorAtMillis = SystemClock.elapsedRealtime()
         if (keyboardVisible) keyboardFramingActive = false
-        val hid = point.toHidAbsolute(remoteWidth, remoteHeight)
-        input.moveAbsolute(hid.x, hid.y, buttons)
-        return true
+        return point.toHidAbsolute(remoteWidth, remoteHeight)
     }
 
     fun clickAt(offset: Offset, button: MouseButton) {
-        if (!absoluteAt(offset)) return
-        input.mouseButton(button, true)
-        input.mouseButton(button, false)
+        val hid = directTarget(offset) ?: return
+        input.clickAbsolute(hid.x, hid.y, button)
     }
 
     fun clickCurrentCursor(button: MouseButton) {
@@ -256,9 +255,10 @@ fun RemoteViewport(
     fun clickPointerForAccessibility(button: MouseButton): Boolean {
         if (pointerMode == PointerMode.Direct) {
             val hid = accessibilityPointer.toHidAbsolute(remoteWidth, remoteHeight)
-            input.moveAbsolute(hid.x, hid.y)
+            input.clickAbsolute(hid.x, hid.y, button)
+        } else {
+            clickCurrentCursor(button)
         }
-        clickCurrentCursor(button)
         return true
     }
 
@@ -430,7 +430,8 @@ fun RemoteViewport(
                 }
             }
 
-            Box(
+            // Keep the video surface attached while input is unavailable.
+            if (inputEnabled) Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("remote-input-layer")
@@ -505,20 +506,13 @@ fun RemoteViewport(
                             },
                         )
                     }
-                    .pointerInput(inputGeneration, pointerMode, remoteWidth, remoteHeight) {
+                    .pointerInput(inputGeneration, pointerMode, remoteWidth, remoteHeight, input, videoSurfaceGeneration) {
+                        // The host decides whether consecutive clicks are a double click. Waiting
+                        // here adds latency and would send both presses to the second position.
                         detectTapGestures(
                             onTap = { offset ->
                                 if (pointerMode == PointerMode.Direct) clickAt(offset, MouseButton.Left)
                                 else clickCurrentCursor(MouseButton.Left)
-                            },
-                            onDoubleTap = { offset ->
-                                if (pointerMode == PointerMode.Direct) {
-                                    clickAt(offset, MouseButton.Left)
-                                    clickAt(offset, MouseButton.Left)
-                                } else {
-                                    clickCurrentCursor(MouseButton.Left)
-                                    clickCurrentCursor(MouseButton.Left)
-                                }
                             },
                             onLongPress = { offset ->
                                 if (pointerMode == PointerMode.Direct) clickAt(offset, MouseButton.Right)
@@ -540,15 +534,20 @@ fun RemoteViewport(
                             detectDragGestures(
                                 orientationLock = null,
                                 onDragStart = { down, _, _ ->
-                                    directDragActive = pointerMode == PointerMode.Direct &&
-                                        absoluteAt(down.position)
-                                    if (directDragActive) input.mouseButton(MouseButton.Left, true)
+                                    if (pointerMode == PointerMode.Direct) {
+                                        directTarget(down.position)?.let { hid ->
+                                            directDragActive = true
+                                            input.pressAbsolute(hid.x, hid.y, MouseButton.Left)
+                                        }
+                                    }
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     when (pointerMode) {
                                         PointerMode.Direct -> if (directDragActive) {
-                                            absoluteAt(change.position, setOf(MouseButton.Left))
+                                            directTarget(change.position)?.let { hid ->
+                                                input.moveAbsolute(hid.x, hid.y, setOf(MouseButton.Left))
+                                            }
                                         }
                                         PointerMode.Trackpad, PointerMode.Captured ->
                                             motion.add(dragAmount.x, dragAmount.y).forEach { delta ->
@@ -565,7 +564,7 @@ fun RemoteViewport(
                     },
             )
 
-            pointerCaptureController?.let { controller ->
+            if (inputEnabled) pointerCaptureController?.let { controller ->
                 PointerCaptureHost(
                     controller = controller,
                     input = input,

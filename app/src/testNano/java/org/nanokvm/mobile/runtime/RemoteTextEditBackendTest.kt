@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.nanokvm.protocol.AbsoluteMouseReport
 import org.nanokvm.protocol.HidKeyboardReport
 import org.nanokvm.protocol.HidModifier
 import org.nanokvm.protocol.HidUsage
@@ -222,6 +223,44 @@ class RemoteTextEditBackendTest {
             )
             assertEquals(1, fixture.socket.frames.size)
             assertArrayEquals(HidKeyboardReport.released().toWireFrame(), fixture.socket.frames.single())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun queuedDirectClicksPreserveTheirOwnCoordinatesAndDropAfterSessionChange() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            fixture.backend.clickAbsolute(123, 456, MouseButton.Left)
+            fixture.backend.clickAbsolute(789, 321, MouseButton.Right)
+            fixture.backend.pressAbsolute(333, 444, MouseButton.Left)
+            fixture.backend.moveAbsolute(400, 500, setOf(MouseButton.Left))
+            fixture.backend.mouseButton(MouseButton.Left, false)
+            assertTrue(fixture.socket.frames.isEmpty())
+            advanceUntilIdle()
+            val first = AbsoluteMouseReport.create(x = 123, y = 456)
+            val second = AbsoluteMouseReport.create(x = 789, y = 321)
+            val reports = listOf(
+                first,
+                AbsoluteMouseReport.create(setOf(org.nanokvm.protocol.MouseButton.LEFT), 123, 456),
+                first,
+                second,
+                AbsoluteMouseReport.create(setOf(org.nanokvm.protocol.MouseButton.RIGHT), 789, 321),
+                second,
+                AbsoluteMouseReport.create(x = 333, y = 444),
+                AbsoluteMouseReport.create(setOf(org.nanokvm.protocol.MouseButton.LEFT), 333, 444),
+                AbsoluteMouseReport.create(setOf(org.nanokvm.protocol.MouseButton.LEFT), 400, 500),
+                AbsoluteMouseReport.create(x = 400, y = 500),
+            )
+            assertEquals(reports.size, fixture.socket.frames.size)
+            reports.forEachIndexed { index, report ->
+                assertArrayEquals(report.toWireFrame(), fixture.socket.frames[index])
+            }
+            fixture.backend.clickAbsolute(321, 654, MouseButton.Left)
+            fixture.backend.setField("commandAcceptanceEpoch", 1L)
+            advanceUntilIdle()
+            assertEquals(reports.size, fixture.socket.frames.size)
         } finally {
             fixture.close()
         }

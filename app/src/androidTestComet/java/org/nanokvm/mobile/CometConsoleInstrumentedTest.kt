@@ -162,7 +162,7 @@ class CometConsoleInstrumentedTest {
                 ui.onNodeWithText("Trust and remember").performScrollTo().performClick()
                 waitText("Password")
                 ui.onNode(hasSetTextAction()).performTextInput("fixture")
-                ui.onAllNodesWithText("Connect").onLast().performClick()
+                ui.onNodeWithTag("password-connect").performClick()
                 waitText("Six-digit verification code")
                 ui.onNode(hasSetTextAction()).performTextInput("012345")
                 ui.onAllNodesWithText("Connect").onLast().performClick()
@@ -188,7 +188,7 @@ class CometConsoleInstrumentedTest {
                 waitForGreenPicture()
                 commitWithKeyboard("y")
                 ui.waitUntil(5000) { "01004b657959" in frames }
-                ui.onNodeWithContentDescription("Hide native keyboard").performScrollTo().performClick()
+                ui.onNodeWithTag("console-keyboard-action").assertIsDisplayed().performClick()
                 frames.clear()
 
                 val originalControl = control.get()

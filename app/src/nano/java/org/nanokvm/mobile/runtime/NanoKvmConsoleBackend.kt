@@ -656,6 +656,45 @@ internal class NanoKvmConsoleBackend internal constructor(
         )
     }
 
+    override fun pressAbsolute(x: Int, y: Int, button: MouseButton) {
+        queueAbsolutePress(x, y, button, release = false)
+    }
+
+    override fun clickAbsolute(x: Int, y: Int, button: MouseButton) {
+        queueAbsolutePress(x, y, button, release = true)
+    }
+
+    private fun queueAbsolutePress(x: Int, y: Int, button: MouseButton, release: Boolean) {
+        // Hover can run ahead of queued commands. Keep the position and button together
+        // for both a complete click and the initial press of a drag.
+        queueKeyboardCommandAfterPaste {
+            val socket: NanoKvmInputSocket
+            val held: Set<MouseButton>
+            synchronized(stateLock) {
+                if (!acceptingCommands) return@queueKeyboardCommandAfterPaste
+                socket = input ?: return@queueKeyboardCommandAfterPaste
+                lastAbsoluteX = x.coerceIn(0, AbsoluteMouseReport.MAX_COORDINATE)
+                lastAbsoluteY = y.coerceIn(0, AbsoluteMouseReport.MAX_COORDINATE)
+                usedAbsoluteMouse = true
+                held = pressedMouseButtons.toSet()
+            }
+            val resting = AbsoluteMouseReport.create(held.toProtocolButtons(), x, y)
+            if (!socket.sendMouse(resting)) return@queueKeyboardCommandAfterPaste
+            val pressed = AbsoluteMouseReport.create((held + button).toProtocolButtons(), x, y)
+            if (release) {
+                try {
+                    socket.sendMouse(pressed)
+                } finally {
+                    socket.sendMouse(resting)
+                }
+            } else if (socket.sendMouse(pressed)) {
+                synchronized(stateLock) {
+                    if (input === socket && acceptingCommands) pressedMouseButtons += button
+                }
+            }
+        }
+    }
+
     override fun mouseButton(button: MouseButton, pressed: Boolean) {
         queueKeyboardCommandAfterPaste { mouseButtonNow(button, pressed) }
     }
@@ -2723,8 +2762,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                         ConnectionFailure.CertificateHostnameMismatch(endpoint.baseUrl.host)
                     TrustPreflightRejection.CERTIFICATE_DATE_INVALID ->
                         ConnectionFailure.CertificateDateInvalid
-                    TrustPreflightRejection.INSPECTION_FAILED ->
-                        ConnectionFailure.CertificateInspectionFailed
+                    TrustPreflightRejection.INSPECTION_FAILED -> rejectionCause.toInspectionFailure()
                 }
                 TrustPreflightOutcome.Failed(
                     failure = failure,

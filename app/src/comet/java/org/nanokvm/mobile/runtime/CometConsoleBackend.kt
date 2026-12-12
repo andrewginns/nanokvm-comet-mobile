@@ -86,7 +86,7 @@ internal class CometConsoleBackend : ConsoleBackend {
         }
         if (!endpoint.isSecure) return TrustPreflightOutcome.Failed(ConnectionFailure.HttpsRequired, false)
         val cert = try { CertificateInspector.inspect(endpoint) } catch (e: IOException) {
-            return TrustPreflightOutcome.Failed(failure(e), true)
+            return TrustPreflightOutcome.Failed(e.toInspectionFailure(), true)
         }
         if (!cert.currentlyValid) return TrustPreflightOutcome.Failed(ConnectionFailure.CertificateDateInvalid, false)
         val pin = try { profile.trustedCertificateSha256?.let(CertificateFingerprint::parse) }
@@ -408,6 +408,12 @@ internal class CometConsoleBackend : ConsoleBackend {
     }
     override fun moveRelative(deltaX: Int, deltaY: Int, buttons: Set<MouseButton>) {
         input?.pointer(true, CometHid.delta(false, deltaX, deltaY), buttons.toSet())
+    }
+    override fun pressAbsolute(x: Int, y: Int, button: MouseButton) {
+        input?.pointer(false, CometHid.absolute(x, y), pressAfterMove = button, releaseAfterPress = false)
+    }
+    override fun clickAbsolute(x: Int, y: Int, button: MouseButton) {
+        input?.pointer(false, CometHid.absolute(x, y), pressAfterMove = button)
     }
     override fun mouseButton(button: MouseButton, pressed: Boolean) { input?.mouseButton(button, pressed) }
     override fun scrollWheel(steps: Int) { input?.wheel(0, steps) }

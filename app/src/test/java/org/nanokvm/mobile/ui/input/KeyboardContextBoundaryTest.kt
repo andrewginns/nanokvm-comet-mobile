@@ -21,6 +21,8 @@ class KeyboardContextBoundaryTest {
         }
         val input = ContextInvalidatingInputSink(recorder, boundary)
         val actions: List<() -> Unit> = listOf(
+            { input.clickAbsolute(50, 70, MouseButton.Right) },
+            { input.pressAbsolute(70, 50, MouseButton.Left) },
             { input.mouseButton(MouseButton.Left, true) },
             { input.moveAbsolute(100, 200, setOf(MouseButton.Left)) },
             { input.moveRelative(3, 4, setOf(MouseButton.Left)) },
@@ -36,6 +38,11 @@ class KeyboardContextBoundaryTest {
 
         assertEquals(
             listOf(
+                "absolute:50:70:[]",
+                "button:Right:true",
+                "button:Right:false",
+                "absolute:70:50:[]",
+                "button:Left:true",
                 "button:Left:true",
                 "absolute:100:200:[Left]",
                 "relative:3:4:[Left]",
