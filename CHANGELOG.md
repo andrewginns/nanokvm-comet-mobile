@@ -9,6 +9,11 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### Comet Mobile 0.1.8 (10) device test
+
+- Send your phone microphone to the computer through the Comet USB microphone. Start in **Controls → Send microphone**. Tap **Mic live · Stop** to end sharing.
+- Keep Direct H.264 video and keyboard and mouse control running independently. Audio sharing starts off and stays off after reconnecting. Hardware testing on the GL-RM1 is pending.
+
 ### NanoKVM Mobile 0.3.26 (36) and Comet Mobile 0.1.7 (8)
 
 - Send each tap immediately at its own position. Rapid taps and the start of a drag keep their targets when input queues up.

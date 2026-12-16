@@ -5,6 +5,14 @@ import java.io.IOException
 import java.net.ProtocolException
 import java.security.cert.X509Certificate
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.isActive
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Cookie
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
@@ -13,6 +21,8 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
 class CometHttpFailure(val status: Int) : IOException("Comet returned HTTP $status")
+
+enum class CometUsbMicrophone { Ready, Disabled, Applying, Unavailable }
 
 /** One selected HTTPS origin and one memory-only login. No redirect or request replay. */
 class CometClient(
@@ -65,6 +75,27 @@ class CometClient(
     fun openSocket(media: Boolean, listener: WebSocketListener): WebSocket =
         transport.newWebSocket(request(if (media) "api/media/ws" else "api/ws").build(), listener)
 
+    /** Read-only. Changing the OTG layout can disconnect the host's USB devices. */
+    suspend fun usbMicrophone(): CometUsbMicrophone = coroutineScope {
+        val call = transport.newCall(request("api/system/otg_functions").build())
+        try {
+            async(Dispatchers.IO) {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) throw CometHttpFailure(response.code)
+                    val source = response.body.source()
+                    if (source.request(64 * 1024L + 1)) throw ProtocolException("USB status too large")
+                    parseUsbMicrophone(source.readUtf8())
+                }
+            }.await()
+        } finally {
+            if (!isActive) call.cancel()
+        }
+    }
+
+    /** Signalling uses the existing certificate and session cookie. Audio itself uses DTLS-SRTP. */
+    fun openMicrophoneSocket(listener: WebSocketListener): WebSocket =
+        transport.newWebSocket(request("pion/ws").build(), listener)
+
     fun checkSession() = execute(request("api/auth/check").build())
 
     fun enableDirectStream() {
@@ -93,5 +124,26 @@ class CometClient(
             .forEach { it.cancel() }
         transport.connectionPool.evictAll()
         transport.dispatcher.executorService.shutdown()
+    }
+}
+
+internal fun parseUsbMicrophone(body: String): CometUsbMicrophone {
+    val envelope = try {
+        Json.parseToJsonElement(body) as? JsonObject
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+    val result = envelope?.get("result") as? JsonObject
+    val yes = JsonPrimitive(true)
+    val no = JsonPrimitive(false)
+    return when {
+        envelope?.get("ok") != yes || result == null -> CometUsbMicrophone.Unavailable
+        result["apply_error"] !in listOf(null, JsonNull, JsonPrimitive(""), no) -> CometUsbMicrophone.Unavailable
+        result["applying"] == yes -> CometUsbMicrophone.Applying
+        result["enable_mic"] == no -> CometUsbMicrophone.Disabled
+        result["ready"] == no -> CometUsbMicrophone.Applying
+        result["enable_mic"] == yes && (result["ready"] ?: yes) == yes &&
+            (result["applying"] ?: no) == no -> CometUsbMicrophone.Ready
+        else -> CometUsbMicrophone.Unavailable
     }
 }

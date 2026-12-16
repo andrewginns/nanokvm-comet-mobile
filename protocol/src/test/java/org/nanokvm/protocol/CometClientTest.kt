@@ -2,6 +2,7 @@ package org.nanokvm.protocol
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
 import okhttp3.WebSocketListener
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -48,6 +49,50 @@ class CometClientTest {
             server.enqueue(MockResponse().setResponseCode(403))
             assertEquals(403, assertThrows(CometHttpFailure::class.java) { client.checkSession() }.status)
         }
+    }
+
+    @Test fun microphoneUsesReadOnlyUsbCheckAndTheSamePinnedSessionForSignalling() = fixture { server, endpoint ->
+        CometClient(endpoint, CertificateFingerprint.from(leaf.certificate)).use { client ->
+            assertThrows(IOException::class.java) { client.openMicrophoneSocket(object : WebSocketListener() {}) }
+            server.enqueue(MockResponse().addHeader("Set-Cookie", "auth_token=fixture; Path=/; Secure"))
+            client.login("admin", charArrayOf('x'), charArrayOf())
+            server.takeRequest()
+            server.enqueue(MockResponse().setBody("""{"ok":true,"result":{"enable_mic":true,"ready":true,"applying":false,"apply_error":null}}"""))
+            assertEquals(CometUsbMicrophone.Ready, runBlocking { client.usbMicrophone() })
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onClosing(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
+                    webSocket.close(code, null)
+                }
+            }))
+            val socket = client.openMicrophoneSocket(object : WebSocketListener() {})
+            for (path in listOf("/api/system/otg_functions", "/pion/ws")) {
+                val request = server.takeRequest(3, TimeUnit.SECONDS)!!
+                assertEquals(path, request.path)
+                assertEquals("GET", request.method)
+                assertEquals(endpoint.toString(), request.getHeader("Origin"))
+                assertEquals("auth_token=fixture", request.getHeader("Cookie"))
+            }
+            socket.close(1000, null)
+            server.enqueue(MockResponse().setBody(" ".repeat(65537)))
+            assertThrows(IOException::class.java) { runBlocking { client.usbMicrophone() } }
+            server.enqueue(MockResponse().setResponseCode(403))
+            assertEquals(403, assertThrows(CometHttpFailure::class.java) {
+                runBlocking { client.usbMicrophone() }
+            }.status)
+        }
+    }
+
+    @Test fun onlyAnExplicitlyEnabledAndReadyUsbMicrophoneIsUsable() {
+        fun read(fields: String) = parseUsbMicrophone("""{"ok":true,"result":{$fields}}""")
+        assertEquals(CometUsbMicrophone.Ready, read(""""enable_mic":true"""))
+        assertEquals(CometUsbMicrophone.Disabled, read(""""enable_mic":false"""))
+        assertEquals(CometUsbMicrophone.Applying, read(""""enable_mic":true,"applying":true"""))
+        assertEquals(CometUsbMicrophone.Applying, read(""""enable_mic":true,"ready":false"""))
+        assertEquals(CometUsbMicrophone.Unavailable, read(""""enable_mic":true,"apply_error":"unavailable""""))
+        assertEquals(CometUsbMicrophone.Unavailable, read(""""enable_mic":"true""""))
+        assertEquals(CometUsbMicrophone.Unavailable, read(""""ready":true"""))
+        assertEquals(CometUsbMicrophone.Unavailable, parseUsbMicrophone("""{"ok":false,"result":{"enable_mic":true}}"""))
+        assertEquals(CometUsbMicrophone.Unavailable, parseUsbMicrophone("truncated"))
     }
 
     @Test fun refusesWrongPinRedirectAndThrottledLogin() = fixture { server, endpoint ->

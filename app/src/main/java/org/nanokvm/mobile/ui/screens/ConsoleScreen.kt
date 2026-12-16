@@ -462,6 +462,11 @@ internal fun ConsoleScreen(
         authority = profile.authority,
         sessionGeneration = session.sessionGeneration,
     )
+    val microphone = features.microphone?.let {
+        microphoneAction(it, currentCoreDestination, profile.name, session.connection.isSessionUsable) {
+            controlsExpanded = false
+        }
+    }
     ImmersiveModeEffect(immersiveMode)
     val currentAdministrationDestination = ApprovedAdministrationDestination(
         profileId = profile.id,
@@ -979,6 +984,7 @@ internal fun ConsoleScreen(
         val controlsContent: @Composable (Modifier) -> Unit = { controlsModifier ->
             ConsoleControlContent(
                 applianceControls = applianceControls,
+                microphone = microphone,
                 profile = profile,
                 session = session,
                 pointerMode = pointerMode,
@@ -1083,6 +1089,12 @@ internal fun ConsoleScreen(
                     ) {
                         ConsoleMainContent(consoleContentState) {
                             if (!dockTabletopTools) keyboardContent(consoleContentState)
+                        }
+                        if (microphone?.active == true) {
+                            MicrophoneStatus(
+                                microphone,
+                                Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            )
                         }
                         if (pointerCaptureState != PointerCaptureState.Idle) {
                             PointerCaptureStatus(
@@ -2646,6 +2658,7 @@ private fun ConsoleControlContent(
     trackpadDragging: Boolean,
     onToggleDrag: () -> Unit,
     applianceControls: Boolean,
+    microphone: MicrophoneAction?,
     profile: HostProfile,
     session: BackendSession,
     pointerMode: PointerMode,
@@ -2680,6 +2693,15 @@ private fun ConsoleControlContent(
     ) {
         SideSessionStatus(profile, session, closeFocus, onClose)
         ViewActions(immersiveMode, onFit, onImmersiveMode)
+        if (microphone != null) {
+            SheetAction(
+                microphone.icon,
+                microphone.label,
+                microphone.onClick,
+                modifier = Modifier.testTag("console-microphone-action"),
+                enabled = microphone.active || session.connection.isSessionUsable,
+            )
+        }
         SheetToggle(
             Icons.Default.Keyboard,
             stringResource(

@@ -68,6 +68,7 @@ class CometConsoleInstrumentedTest {
         val frames = CopyOnWriteArrayList<String>()
         val unexpected = CopyOnWriteArrayList<String>()
         val startedStreams = AtomicInteger()
+        val usbReads = AtomicInteger()
         val holdNextMouseOutput = AtomicBoolean()
         val mouseOutputStarted = CountDownLatch(1)
         val finishMouseOutput = CountDownLatch(1)
@@ -123,6 +124,11 @@ class CometConsoleInstrumentedTest {
                     return when (request.path) {
                         "/api/ws" -> MockResponse().withWebSocketUpgrade(peer(false))
                         "/api/media/ws" -> MockResponse().withWebSocketUpgrade(peer(true))
+                        "/api/system/otg_functions" -> {
+                            if (request.method != "GET") unexpected.add("Unexpected USB write")
+                            usbReads.incrementAndGet()
+                            MockResponse().setBody("""{"ok":true,"result":{"enable_mic":false,"ready":true}}""")
+                        }
                         "/api/hid/set_params?mouse_output=usb" -> {
                             if (holdNextMouseOutput.compareAndSet(true, false)) {
                                 mouseOutputStarted.countDown()
@@ -169,6 +175,19 @@ class CometConsoleInstrumentedTest {
 
                 waitForGreenPicture()
                 ui.onNodeWithTag("console-degraded-status").assertDoesNotExist()
+                ui.onNodeWithTag("microphone-stop").assertDoesNotExist()
+                ui.onNodeWithTag("console-controls-action").performClick()
+                ui.onNodeWithTag("console-microphone-action").performScrollTo().performClick()
+                waitText("Send microphone to $profileName?")
+                assertEquals(0, usbReads.get())
+                ui.onNodeWithTag("microphone-confirm").performClick()
+                waitText("Microphone off")
+                ui.onNodeWithText("USB Devices", substring = true).assertExists()
+                ui.onNodeWithText("OK").performClick()
+                ui.onNodeWithTag("microphone-stop").assertDoesNotExist()
+                assertEquals(1, usbReads.get())
+                assertEquals(1, startedStreams.get())
+                waitForGreenPicture()
                 ui.onNodeWithTag("remote-input-layer").performTouchInput { click(center) }
                 ui.waitUntil(5000) { "02006c656674" in frames }
                 assertTrue(frames.indexOfFirst { it.startsWith("03") } in 0 until frames.indexOf("02016c656674"))

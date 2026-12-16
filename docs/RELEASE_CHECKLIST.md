@@ -35,6 +35,7 @@ Run the checks for the product being released and keep the results with its GitH
   review, login, first frame, keyboard/pointer input, foreground recovery, and
   reconnect against the targeted appliance.
 - [ ] Exercise NanoKVM Direct H.264, MJPEG and applicable WebRTC paths, or Comet Direct H.264 and optional two-factor sign-in, as appropriate. Record the model and firmware or application version.
+- [ ] For Comet microphone changes, run the [microphone device test](COMET_CONSOLE_PLAN.md#microphone-device-test) with the signed, optimized APK. Starting audio exercises native WebRTC callbacks that a debug build can retain even when R8 removes them in a release build.
 - [ ] Changed features pass their applicable cases in
   [the appliance test plan](APPLIANCE_TEST_PLAN.md). Destructive cases use a
   disposable or recovery-capable target.

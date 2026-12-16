@@ -5,6 +5,7 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -35,6 +36,40 @@ import org.nanokvm.protocol.CertificateFingerprint
 
 @RunWith(AndroidJUnit4::class)
 class CometVideoLifecycleInstrumentedTest {
+    @Test fun staleDestinationsAndRetiredSessionsCannotStartMicrophone() = runBlocking {
+        Peer().use { peer ->
+            val backend = CometConsoleBackend(InstrumentationRegistry.getInstrumentation().targetContext)
+            try {
+                val profile = peer.connect(backend)
+                val target = ApprovedCoreDestination(profile.id, profile.authority, backend.session.value.sessionGeneration)
+                val mic = checkNotNull(backend.features.microphone)
+                for (stale in listOf(
+                    target.copy(profileId = "stale"), target.copy(authority = "other.local"),
+                    target.copy(sessionGeneration = target.sessionGeneration + 1),
+                )) {
+                    mic.start(stale)
+                    assertEquals(MicrophoneState.Off, mic.state.value)
+                }
+                mic.start(target)
+                withTimeout(5000) { mic.state.first { it == MicrophoneState.Failure.UsbDisabled } }
+                assertEquals(1, peer.usbReads.get())
+                assertEquals(ConnectionState.Connected, backend.session.value.connection)
+                backend.setForeground(false)
+                mic.start(target)
+                assertEquals(MicrophoneState.Off, mic.state.value)
+                backend.setForeground(true)
+                assertTrue(peer.secondMediaOpen.await(6, TimeUnit.SECONDS))
+                peer.advertiseVideo()
+                withTimeout(5000) { backend.session.first { it.connection == ConnectionState.Connected } }
+                mic.start(target)
+                assertEquals(MicrophoneState.Off, mic.state.value)
+                assertEquals(1, peer.usbReads.get())
+            } finally {
+                backend.closeAndAwait()
+            }
+        }
+    }
+
     @Test fun cancelWhileHdmiIsOff() = checkCancel(restore = false)
 
     @Test fun cancelAfterHdmiRestoresBeforeMedia() = checkCancel(restore = true)
@@ -43,7 +78,7 @@ class CometVideoLifecycleInstrumentedTest {
 
     private fun checkCancel(restore: Boolean?) = runBlocking {
         Peer().use { peer ->
-            val backend = CometConsoleBackend()
+            val backend = CometConsoleBackend(InstrumentationRegistry.getInstrumentation().targetContext)
             try {
                 peer.beginRetry(backend)
                 if (restore != null) {
@@ -78,7 +113,7 @@ class CometVideoLifecycleInstrumentedTest {
 
     @Test fun negotiationWhileHdmiIsOffIsDegraded() = runBlocking {
         Peer().use { peer ->
-            val backend = CometConsoleBackend()
+            val backend = CometConsoleBackend(InstrumentationRegistry.getInstrumentation().targetContext)
             try {
                 peer.beginRetry(backend)
                 peer.signal(false)
@@ -104,7 +139,7 @@ class CometVideoLifecycleInstrumentedTest {
     private fun checkRestoration(mediaFirst: Boolean) = runBlocking {
         Peer().use { peer ->
             ImageReader.newInstance(64, 64, ImageFormat.PRIVATE, 2).use { target ->
-                val backend = CometConsoleBackend()
+                val backend = CometConsoleBackend(InstrumentationRegistry.getInstrumentation().targetContext)
                 try {
                     peer.beginRetry(backend)
                     backend.attachVideoSurface(target.surface)
@@ -141,7 +176,7 @@ class CometVideoLifecycleInstrumentedTest {
     private fun checkClose(detachFirst: Boolean) = runBlocking {
         Peer().use { peer ->
             ImageReader.newInstance(1920, 1080, ImageFormat.PRIVATE, 2).use { target ->
-                val backend = CometConsoleBackend()
+                val backend = CometConsoleBackend(InstrumentationRegistry.getInstrumentation().targetContext)
                 val resume = CountDownLatch(1)
                 try {
                     peer.connect(backend)
@@ -177,6 +212,7 @@ class CometVideoLifecycleInstrumentedTest {
     }
 
     private class Peer : AutoCloseable {
+        val usbReads = java.util.concurrent.atomic.AtomicInteger()
         val control = AtomicReference<WebSocket>()
         val secondMediaOpen = CountDownLatch(1)
         private val media = AtomicReference<WebSocket>()
@@ -192,17 +228,22 @@ class CometVideoLifecycleInstrumentedTest {
                     "/api/streamer/set_params", "/api/auth/check" -> MockResponse()
                     "/api/ws" -> MockResponse().withWebSocketUpgrade(socket(false))
                     "/api/media/ws" -> MockResponse().withWebSocketUpgrade(socket(true))
+                    "/api/system/otg_functions" -> {
+                        usbReads.incrementAndGet()
+                        MockResponse().setBody("""{"ok":true,"result":{"enable_mic":false}}""")
+                    }
                     else -> MockResponse().setResponseCode(404)
                 }
             }
             server.start()
         }
 
-        suspend fun connect(backend: CometConsoleBackend) {
+        suspend fun connect(backend: CometConsoleBackend): HostProfile {
             val profile = HostProfile(host = "127.0.0.1", port = server.port,
                 trustedCertificateSha256 = CertificateFingerprint.from(leaf.certificate).hex)
             assertEquals(ConnectOutcome.Connected, backend.connect(ConnectRequest(profile, "fixture".toCharArray())))
             withTimeout(8000) { backend.session.first { it.connection == ConnectionState.Connected } }
+            return profile
         }
 
         suspend fun beginRetry(backend: CometConsoleBackend) {

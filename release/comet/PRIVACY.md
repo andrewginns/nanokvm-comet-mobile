@@ -10,6 +10,14 @@ Saving a password is optional. Android Keystore protects it with an authenticati
 
 Profiles, pins and encrypted passwords are excluded from Android backup. Removing a profile also removes its protected password. Clearing app data or uninstalling removes the installation’s private records. Comet Mobile and NanoKVM Mobile have distinct Android application IDs.
 
+## Optional microphone sharing
+
+**Controls → Send microphone** asks you to confirm the destination. The app checks the Comet USB microphone setting and requests Android microphone permission only when needed. It leaves the USB layout unchanged. A permission grant alone never starts sharing.
+
+Comet Mobile negotiates an encrypted, send-only WebRTC audio connection using the same approved HTTPS origin as the console. WebRTC exchanges network addresses with the appliance to establish a direct connection. The app configures no external STUN or TURN servers. It saves no audio and requests no sound from the computer. Applications using the computer’s Comet microphone input may record or forward the audio.
+
+Tap the microphone indicator to stop. Sharing ends when the app enters the background, the session disconnects or the audio connection fails. Reconnecting leaves the microphone off.
+
 ## Console and shared text
 
 The app decodes remote video for display. Keyboard, pointer and approved text input go to the selected appliance. Clipboard reads are initiated by the user. Android shared text and clipboard text open a local editor for preview and confirmation. The app keeps pending text in memory and discards it when the target or session changes. Disconnecting ends the local transport and forgets its cookie. The appliance controls its server-side session lifetime.

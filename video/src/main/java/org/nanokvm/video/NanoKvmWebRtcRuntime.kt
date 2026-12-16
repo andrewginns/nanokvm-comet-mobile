@@ -52,14 +52,24 @@ class NanoKvmWebRtcRuntime private constructor(context: Context) {
             instance ?: NanoKvmWebRtcRuntime(context).also { instance = it }
         }
 
-        private fun createResources(context: Context): Result<NativeResources> = runCatching {
+        private var initialized = false
+
+        /** The Comet audio peer needs the same native initialization without EGL or a video decoder. */
+        @Synchronized
+        fun initializeNative(context: Context) {
+            if (initialized) return
             PeerConnectionFactory.initialize(
                 WebRtcLoggingPolicy.applyTo(
-                    PeerConnectionFactory.InitializationOptions.builder(context)
+                    PeerConnectionFactory.InitializationOptions.builder(context.applicationContext)
                         .setEnableInternalTracer(false),
                 )
                     .createInitializationOptions(),
             )
+            initialized = true
+        }
+
+        private fun createResources(context: Context): Result<NativeResources> = runCatching {
+            initializeNative(context)
             val eglBase = EglBase.create()
             try {
                 val decoderFactory = HardwareVideoDecoderFactory(eglBase.eglBaseContext)
@@ -345,9 +355,8 @@ class NanoKvmWebRtcRuntime private constructor(context: Context) {
 }
 
 /**
- * Prevents WebRTC's native network monitor and ICE stack from writing device and LAN metadata to
- * logcat. Error text is discarded too because native failures can contain the same identifiers;
- * the runtime already reports bounded, app-owned failure messages to its caller.
+ * Discard messages routed through the SDK logger, including errors that can contain network
+ * identifiers. Native builds can still emit their own diagnostics independently of this sink.
  */
 internal object WebRtcLoggingPolicy {
     val minimumSeverity: Logging.Severity = Logging.Severity.LS_NONE

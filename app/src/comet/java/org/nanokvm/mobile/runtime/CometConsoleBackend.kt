@@ -1,5 +1,6 @@
 package org.nanokvm.mobile.runtime
 
+import android.content.Context
 import android.view.Surface
 import java.io.IOException
 import java.net.ProtocolException
@@ -43,13 +44,21 @@ import org.nanokvm.video.H264RendererListener
 import org.nanokvm.video.H264RendererStatus
 import org.nanokvm.video.MediaCodecH264Renderer
 
-/** Owns the selected origin and the two sockets for a single foreground console. */
-internal class CometConsoleBackend : ConsoleBackend {
+/** Owns one foreground console and its optional, independently negotiated microphone. */
+internal class CometConsoleBackend(context: Context) : ConsoleBackend {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val state = MutableStateFlow(BackendSession(supportsManualResolution = false))
     override val session = state.asStateFlow()
-    override val features = ConsoleFeatureBundle(this)
+    private val microphone = CometMicrophone(scope, lock) { destination ->
+        val selected = profile
+        val target = client
+        if (!closed && foreground && selected != null && target != null && negotiated &&
+            state.value.connection.isSessionUsable && destination.profileId == selected.id &&
+            destination.authority == selected.authority && destination.sessionGeneration == generation
+        ) CometMicPeer(context.applicationContext, target) else null
+    }
+    override val features = ConsoleFeatureBundle(this, microphone = microphone)
 
     private var generation = 0L
     private var foreground = true
@@ -330,6 +339,7 @@ internal class CometConsoleBackend : ConsoleBackend {
     }
 
     private fun retire(forget: Boolean, graceful: Boolean = true) {
+        microphone.stop()
         generation++
         heartbeat?.cancel()
         heartbeat = null

@@ -325,7 +325,27 @@ class ConsoleFeatureBundle internal constructor(
     internal val automation: NanoKvmAutomationFeatureOwner? = null,
     internal val offlineUpdate: NanoKvmOfflineUpdateFeatureOwner? = null,
     internal val passwordChange: NanoKvmPasswordChangeFeatureOwner? = null,
+    internal val microphone: MicrophoneControls? = null,
 )
+
+internal sealed interface MicrophoneState {
+    data object Off : MicrophoneState
+    data object Checking : MicrophoneState
+    /** A fresh identity prevents a delayed Android result from starting a different attempt. */
+    class PermissionRequest : MicrophoneState
+    data object Connecting : MicrophoneState
+    data object Live : MicrophoneState
+    enum class Failure : MicrophoneState {
+        UsbDisabled, UsbApplying, UsbUnavailable, PermissionDenied, Capture, Connection, TimedOut,
+    }
+}
+
+internal interface MicrophoneControls {
+    val state: StateFlow<MicrophoneState>
+    fun start(destination: ApprovedCoreDestination)
+    fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean)
+    fun stop()
+}
 
 /** Exact authenticated destination shown in the final core host-control confirmation. */
 data class ApprovedCoreDestination(

@@ -63,10 +63,29 @@ The stock browser sends ASCII web key names and mouse button names as binary eve
 
 The Android integration fixture drives `MainActivity` over loopback HTTPS with a newly generated in-memory certificate. A synthetic 64×64 green H.264 IDR fixture (baseline AVC, I_PCM macroblocks) allows the test to check a decoded TextureView pixel before checking HID input and recovery. Run `:protocol:testDebugUnitTest`, `:video:testDebugUnitTest`, `:app:testDebugUnitTest`, `:app:lintDebug`, and the Android `CometConsoleInstrumentedTest` on an emulator. The physical acceptance table above remains the distribution gate.
 
+## Microphone device test
+
+The Comet Mobile 0.1.8 device test targets GL-RM1 firmware 1.10.3 release1. The stock web console disables audio in Direct mode. The Android app keeps Direct H.264 on `/api/media/ws` and controls on `/api/ws` while negotiating a separate microphone connection. A physical RM1 test is still needed to confirm that the firmware delivers audio over USB in this combination.
+
+1. Connect the USB data cable to the controlled computer. Enable **Settings → USB Devices → Microphone** on Comet, wait for USB devices to reconnect and select **Comet Microphone** as the computer's recording input. If renamed, use the custom name. [GL.iNet microphone setup](https://docs.gl-inet.com/kvm/en/faq/use_two_way_audio_for_remote_meetings/)
+2. Close the browser console. Connect Comet Mobile on the LAN. Open **Controls → Send microphone**, check the destination, tap **Start sharing** and grant microphone access. The app reads `GET /api/system/otg_functions` and leaves USB configuration unchanged.
+3. Check for **Mic live · Stop**. Speak while watching the computer's input meter and moving the pointer. Verify intelligible sound with a short recording on the computer. The indicator reports Android capture and WebRTC connection status. Only the computer can verify delivery through USB.
+4. Tap **Stop** and check for silence. Repeat with Android Home, a disconnect and a reconnect. Sharing should stay off until confirmed again. Test on the intended VPN after the LAN check. The phone needs a direct WebRTC path to the appliance.
+
+The phone opens `/pion/ws` on the same authenticated origin, negotiates one send-only Opus track and exchanges ICE candidates. There is no speaker, video or HID stream on this peer. A microphone failure ends only the audio attempt. For comparison if the host meter stays flat, close the app session and try the stock web console's WebRTC mode with only the microphone enabled.
+
 ## Android verification evidence
+
+### Comet Mobile 0.1.8 (10) microphone
+
+On an API 37 x86_64 emulator, the signed, optimized build upgraded 0.1.7 (8) in place. It reused the existing profile and reviewed certificate. The microphone permission started ungranted. Denial, disabled USB and an invalid audio answer left the Direct console usable. Stop, Android Home and loss of the control connection ended capture. Returning to the console did not restart it.
+
+A local Pion receiver accepted one send-only Opus track at 48 kHz. During one session it received 2,140 audio packets while the fixture sent 431 Direct H.264 frames and received 25 input messages. The stop control remained visible through rotation. In a separate test build that substituted a generated 1 kHz signal at the audio buffer, the receiver identified the tone in all 637 decoded frames. The device-test APK uses the Android microphone. Physical speech, the stock appliance's simultaneous transports and delivery through USB still require the [device test](#microphone-device-test).
+
+### Original console tests
 
 On an API 36 x86_64 phone emulator, the production Activity created a named profile through the editor, enabled TOTP and connected to the HTTPS fixture on its loopback IP. The test checked the decoded green frame, ordered tap, IME typing, Ctrl+Alt+Delete, a fresh stream after manual Retry and after background/foreground, edited multiline share confirmation, HDMI recovery, and expired login. After rotating the Activity with the remote keyboard open, the test checked a decoded frame on the replacement surface and a fresh keystroke from the restored keyboard.
 
 The protocol, video and app JVM suites passed 198, 37 and 397 tests respectively. Android lint and the canonical release SBOM metadata check passed. The 116 selected Android tests covered the production console fixture, clipboard, profiles, certificate review, credential UI, Gboard, pointer capture, accessibility, compact landscape, large text, rotation and immersive mode.
 
-The QA installation of `org.cometkvm.mobile` and the signed upstream NanoKVM Mobile 0.3.15 installation had distinct Android UIDs on the same emulator. A saved NanoKVM profile appeared only in the upstream app. Android Build Tools 36 and 37 both reported the upstream release certificate correctly and the Comet signer guard rejected the emulator-only debug APK. Physical and signed-update acceptance are still open.
+The QA installation of `org.cometkvm.mobile` and the signed upstream NanoKVM Mobile 0.3.15 installation had distinct Android UIDs on the same emulator. A saved NanoKVM profile appeared only in the upstream app. Android Build Tools 36 and 37 both reported the upstream release certificate correctly and the Comet signer guard rejected the emulator-only debug APK. Physical and signed-update acceptance were still open at the time of those tests.

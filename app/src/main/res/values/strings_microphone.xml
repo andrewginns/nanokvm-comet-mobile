@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_send">Send microphone</string>
+    <string name="mic_confirm_title">Send microphone to %1$s?</string>
+    <string name="mic_confirm_body">Your phone’s microphone will be sent to the computer connected to %1$s. Select Comet Microphone as the computer’s input.\n\nTap the mic indicator to stop. Sharing also stops when you leave the app or the session ends.</string>
+    <string name="mic_start">Start sharing</string>
+    <string name="mic_stop">Stop microphone</string>
+    <string name="mic_cancel">Cancel microphone setup</string>
+    <string name="mic_live">Mic live · Stop</string>
+    <string name="mic_checking">Checking USB · Cancel</string>
+    <string name="mic_permission">Mic permission · Cancel</string>
+    <string name="mic_connecting">Connecting mic · Cancel</string>
+    <string name="mic_off">Microphone off</string>
+    <string name="mic_usb_disabled">On your Comet’s web console, open Settings → USB Devices and enable Microphone. Then try again here. Changing USB devices may briefly interrupt keyboard and mouse input.</string>
+    <string name="mic_usb_applying">Comet is updating its USB devices. Wait for the changes to finish and try again.</string>
+    <string name="mic_usb_unavailable">Couldn’t verify the USB microphone. Check that your Comet firmware supports Microphone under Settings → USB Devices and that it’s enabled.</string>
+    <string name="mic_permission_denied">To share your microphone, allow microphone access in Android’s app permissions and try again.</string>
+    <string name="mic_capture_error">Android couldn’t start the microphone. Check microphone access and close any other app using it.</string>
+    <string name="mic_connection_error">The microphone connection to Comet failed. Check that your firmware supports WebRTC audio and that the phone can reach Comet directly over your network or VPN.</string>
+    <string name="mic_timeout">The microphone connection timed out. Check that your network or VPN allows direct WebRTC traffic to Comet.</string>
+</resources>

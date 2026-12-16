@@ -11,6 +11,6 @@ internal object DeviceTarget {
     const val credentialBinding = "comet-mobile-credential-v1"
     const val supportsTotp = true
 
-    fun createBackend(@Suppress("UNUSED_PARAMETER") context: Context): ConsoleBackend =
-        CometConsoleBackend()
+    fun createBackend(context: Context): ConsoleBackend =
+        CometConsoleBackend(context.applicationContext)
 }

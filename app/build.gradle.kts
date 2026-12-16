@@ -715,6 +715,8 @@ baselineProfile {
 dependencies {
     implementation(project(":protocol"))
     implementation(project(":video"))
+    // The same pinned WebRTC AAR used by :video, also used directly for Comet's audio-only peer.
+    add("cometImplementation", libs.webrtc.android)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
