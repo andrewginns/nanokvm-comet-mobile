@@ -12,11 +12,15 @@ Profiles, pins and encrypted passwords are excluded from Android backup. Removin
 
 ## Optional microphone sharing
 
-Tap the mic beside the keyboard shortcut or choose **Controls → Send microphone** to confirm the destination. The app checks the Comet USB microphone setting and requests Android microphone permission only when needed. It leaves the USB layout unchanged. A permission grant alone never starts sharing.
+Tap the mic beside the keyboard shortcut or choose **Controls → Send microphone**. By default, the app asks you to confirm the destination. It checks the Comet USB microphone setting and requests Android microphone permission only when needed. It leaves the USB layout unchanged. A permission grant alone never starts sharing.
+
+Check **Don’t show again for this Comet** and choose **Start sharing** to skip the app prompt on future taps. The app stores this choice locally for the profile, server address, username and certificate. To restore the prompt, turn on **Controls → Confirm before sharing microphone**. This choice does not grant Android microphone permission or start sharing automatically.
 
 Comet Mobile negotiates an encrypted, send-only WebRTC audio connection using the same approved HTTPS origin as the console. WebRTC exchanges network addresses with the appliance to establish a direct connection. The app configures no external STUN or TURN servers. It saves no audio and requests no sound from the computer. Applications using the computer’s Comet microphone input may record or forward the audio.
 
 The pan bar shows a waveform computed locally from outgoing microphone levels. The app keeps these levels in memory only while sharing. Tap the red stop button to end sharing. If you hide the pan bar, the waveform and stop button stay together above the picture. Sharing ends when the app enters the background, the session disconnects or the audio connection fails. Reconnecting leaves the microphone off.
+
+While the mic is live, the **Backspace** and **Enter** buttons beside Stop send keyboard input to the connected computer. Use them with the same care as the remote keyboard. Enter can submit a message or run a command in the focused window.
 
 ## Console and shared text
 

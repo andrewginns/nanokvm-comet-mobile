@@ -12,6 +12,22 @@ import org.nanokvm.mobile.runtime.RemoteTextEditContext
 
 class KeyboardContextBoundaryTest {
     @Test
+    fun `toolbar keys use only the current editor and never replay across disposal`() {
+        val boundary = KeyboardContextBoundary()
+        val calls = mutableListOf<RemoteKey>()
+        boundary.sendToolbarKey(RemoteKey.Enter)
+        val clear = { Unit }
+        val disposeOld = boundary.register(onToolbarKey = { error("Retired editor received a key") }, callback = clear)
+        val disposeCurrent = boundary.register(onToolbarKey = { calls.add(it) }, callback = clear)
+        disposeOld()
+        boundary.sendToolbarKey(RemoteKey.Backspace)
+        boundary.sendToolbarKey(RemoteKey.Enter)
+        disposeCurrent()
+        boundary.sendToolbarKey(RemoteKey.Enter)
+        assertEquals(listOf(RemoteKey.Backspace, RemoteKey.Enter), calls)
+    }
+
+    @Test
     fun `pointer target changes invalidate queued text before dispatch`() {
         val boundary = KeyboardContextBoundary()
         var context = RemoteTextEditContext()

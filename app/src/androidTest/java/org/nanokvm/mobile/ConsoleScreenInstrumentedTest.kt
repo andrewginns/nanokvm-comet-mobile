@@ -70,6 +70,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableLongStateOf
@@ -510,20 +511,22 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("view-navigation-pad").assertIsDisplayed()
     }
 
-    @Test
-    fun compactTypingKeepsImeAndVideoAttachedAndYieldsToRecovery() {
+    private fun renderCompactTyping(
+        height: Dp = 192.dp,
+        features: ConsoleFeatureBundle = backend.features,
+    ): MutableStateFlow<BackendSession> {
         val flow = backend.session as MutableStateFlow<BackendSession>
         composeRule.setContent {
             val session by flow.collectAsState()
             NanoKvmTheme {
                 // Model the space left after a landscape IME has consumed its insets.
-                Box(Modifier.requiredSize(360.dp, 192.dp).consumeWindowInsets(WindowInsets.safeDrawing)) {
+                Box(Modifier.requiredSize(360.dp, height).consumeWindowInsets(WindowInsets.safeDrawing)) {
                     ConsoleScreen(
                         profile = profile,
                         session = session,
                         input = backend,
                         videoSurface = backend,
-                        features = backend.features,
+                        features = features,
                         onDisconnect = { backend.disconnectCalls++ },
                         sessionDraftOwner = sessionDraftOwner,
                         clipboardGateway = ClipboardGateway { ClipboardReadResult.Unavailable },
@@ -540,6 +543,12 @@ class ConsoleScreenInstrumentedTest {
         composeRule.waitUntil(timeoutMillis = 5_000) {
             composeRule.activity.currentFocus?.onCheckIsTextEditor() == true
         }
+        return flow
+    }
+
+    @Test
+    fun compactTypingKeepsImeAndVideoAttachedAndYieldsToRecovery() {
+        val flow = renderCompactTyping()
         val editor = composeRule.runOnIdle { composeRule.activity.currentFocus!! }
         val extra = composeRule.onNodeWithTag("console-extra-keys")
         val preview = composeRule.onNodeWithTag("remote-preview")
@@ -1214,19 +1223,135 @@ class ConsoleScreenInstrumentedTest {
         )
     }
 
+    private inner class TestMicrophone : MicrophoneControls {
+        override val state = MutableStateFlow<MicrophoneState>(MicrophoneState.Off)
+        var starts = 0
+        override fun start(destination: ApprovedCoreDestination) {
+            assertEquals(ApprovedCoreDestination(profile.id, profile.authority, 7L), destination)
+            starts++
+            state.value = MicrophoneState.Checking
+        }
+        override fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean) = Unit
+        override fun stop() { state.value = MicrophoneState.Off }
+    }
+
+    @Test
+    fun rememberedMicrophonePromptRequiresExplicitStartAndCanBeRestored() {
+        val mic = TestMicrophone()
+        val skip = mutableStateOf(false)
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            skipMicrophoneConfirmation = skip,
+        )
+        val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
+        val checkbox = composeRule.onNodeWithTag("microphone-skip-confirmation")
+        val confirm = composeRule.onNodeWithTag("microphone-confirm")
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val controls = composeRule.onNodeWithTag("console-controls-action")
+        shortcut.performClick()
+        checkbox.assertIsOff().performClick()
+        checkbox.assertIsOn()
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertFalse(skip.value)
+        assertEquals(0, mic.starts)
+        shortcut.performClick()
+        checkbox.assertIsOff().performClick()
+        confirm.performClick()
+        assertTrue(skip.value)
+        stop.performClick()
+        assertEquals(1, mic.starts)
+        shortcut.performClick()
+        confirm.assertDoesNotExist()
+        stop.assertIsDisplayed().performClick()
+        assertEquals(2, mic.starts)
+        controls.performClick()
+        composeRule.onNodeWithTag("console-microphone-action").performScrollTo().performClick()
+        confirm.assertDoesNotExist()
+        stop.performClick()
+        assertEquals(3, mic.starts)
+        controls.performClick()
+        composeRule.onNodeWithText("Confirm before sharing microphone").performScrollTo().assertIsOff().performClick()
+        composeRule.onNodeWithContentDescription("Close controls").performScrollTo().performClick()
+        shortcut.performClick()
+        checkbox.assertIsOff()
+        assertEquals(3, mic.starts)
+    }
+
+    @Test
+    fun microphoneKeysStayOffDuringClipboardTransfers() {
+        val mic = TestMicrophone()
+        mic.state.value = MicrophoneState.Live(MicrophoneMeter())
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            connectedSession = backend.session.value.copy(
+                pasteProgress = RemotePasteProgress(operationToken = 1, sentKeystrokes = 2, totalKeystrokes = 8),
+            ),
+        )
+        composeRule.onNodeWithTag("microphone-enter").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithTag("microphone-backspace").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithTag("microphone-stop").assertIsEnabled().performClick()
+        assertTrue(backend.keyEvents.isEmpty())
+        assertEquals(MicrophoneState.Off, mic.state.value)
+    }
+
+    @Test
+    fun compactTypingKeepsMicrophoneKeysClearOfTheKeyboardControls() {
+        val mic = TestMicrophone()
+        renderCompactTyping(
+            height = 138.dp,
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+        )
+        val editor = composeRule.runOnIdle { composeRule.activity.currentFocus }
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val backspace = composeRule.onNodeWithTag("microphone-backspace")
+        val enter = composeRule.onNodeWithTag("microphone-enter")
+        val shortcuts = composeRule.onNodeWithTag("console-quick-actions")
+        val extra = composeRule.onNodeWithTag("console-extra-keys")
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
+        for (button in listOf(stop, backspace, enter)) {
+            val bounds = button.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            for (other in listOf(shortcuts, extra)) {
+                assertRectsDoNotOverlap(bounds, other.assertIsDisplayed().fetchSemanticsNode().boundsInRoot,
+                    "The mic controls must not cover the compact keyboard shortcuts")
+            }
+        }
+        composeRule.onNodeWithTag("console-controls-action").assertIsDisplayed()
+        extra.assertContentDescriptionEquals("Extra keys")
+        extra.performClick()
+        val accessory = composeRule.onNodeWithTag("keyboard-accessory").assertIsDisplayed()
+        assertRectsDoNotOverlap(backspace.fetchSemanticsNode().boundsInRoot,
+            accessory.fetchSemanticsNode().boundsInRoot, "The shared row must leave room for extra keys")
+        backspace.performClick()
+        enter.performClick()
+        assertEquals(listOf(RemoteKey.Backspace to true, RemoteKey.Backspace to false,
+            RemoteKey.Enter to true, RemoteKey.Enter to false), backend.keyEvents)
+        stop.performClick()
+        enter.assertDoesNotExist()
+        composeRule.runOnIdle { assertSame(editor, composeRule.activity.currentFocus) }
+    }
+
+    @Test
+    fun microphoneKeysCommitComposingTextAndLeaveKeyboardOpen() {
+        val mic = TestMicrophone()
+        mic.state.value = MicrophoneState.Live(MicrophoneMeter())
+        renderConsole(features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic))
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.activity.currentFocus?.onCheckIsTextEditor() == true }
+        composeRule.runOnIdle {
+            val ime = checkNotNull(composeRule.activity.currentFocus?.onCreateInputConnection(EditorInfo()))
+            assertTrue(ime.setComposingText("draft", 1))
+        }
+        composeRule.onNodeWithTag("microphone-enter").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 2_000) { backend.committedText.isNotEmpty() }
+        assertEquals(listOf("draft" to KeyboardLayout.Us), backend.committedText)
+        assertEquals(listOf(RemoteKey.Enter to true, RemoteKey.Enter to false), backend.keyEvents)
+        composeRule.onNodeWithContentDescription("Hide keyboard").assertIsDisplayed()
+        assertTrue(mic.state.value is MicrophoneState.Live)
+    }
+
     @Test
     fun microphoneShortcutConfirmsShowsRealLevelsAndStopsWithOrWithoutThePad() {
-        val mic = object : MicrophoneControls {
-            override val state = MutableStateFlow<MicrophoneState>(MicrophoneState.Off)
-            var starts = 0
-            override fun start(destination: ApprovedCoreDestination) {
-                assertEquals(ApprovedCoreDestination(profile.id, profile.authority, 7L), destination)
-                starts++
-                state.value = MicrophoneState.Checking
-            }
-            override fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean) = Unit
-            override fun stop() { state.value = MicrophoneState.Off }
-        }
+        val mic = TestMicrophone()
         renderConsole(
             virtualWindow = DpSize(360.dp, 740.dp),
             features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
@@ -1235,6 +1360,10 @@ class ConsoleScreenInstrumentedTest {
         val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
         val stop = composeRule.onNodeWithTag("microphone-stop")
         val signal = composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true)
+        val enter = composeRule.onNodeWithTag("microphone-enter")
+        val backspace = composeRule.onNodeWithTag("microphone-backspace")
+        enter.assertDoesNotExist()
+        backspace.assertDoesNotExist()
         val pad = composeRule.onNodeWithTag("view-navigation-pad")
         val startBounds = pad.fetchSemanticsNode().boundsInRoot
         val tips = composeRule.onNodeWithText("Double-tap to zoom")
@@ -1244,6 +1373,8 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("microphone-confirm").performClick()
         stop.assertIsDisplayed()
         signal.assertDoesNotExist()
+        enter.assertDoesNotExist()
+        backspace.assertDoesNotExist()
         stop.performClick()
         assertEquals(MicrophoneState.Off, mic.state.value)
 
@@ -1258,6 +1389,14 @@ class ConsoleScreenInstrumentedTest {
         assertEquals(startBounds.width, waveBounds.width, 1f)
         assertTrue(waveBounds.width > panel.width / 2)
         tips.assertDoesNotExist()
+        backspace.assertContentDescriptionEquals("Backspace").assertIsDisplayed().performTouchInput { click() }
+        enter.assertContentDescriptionEquals("Enter").assertIsDisplayed().performTouchInput { click() }
+        composeRule.onNodeWithContentDescription("Show keyboard").assertIsDisplayed()
+        assertEquals(
+            listOf(RemoteKey.Backspace to true, RemoteKey.Backspace to false, RemoteKey.Enter to true, RemoteKey.Enter to false),
+            backend.keyEvents,
+        )
+        assertEquals(0, backend.remoteInputCallCount)
         // The bright trace leaves the centre line only when PCM data arrives.
         fun hasSignal(): Boolean {
             val pixels = signal.captureToImage().asAndroidBitmap()
@@ -1281,8 +1420,13 @@ class ConsoleScreenInstrumentedTest {
         assertTrue(mic.state.value is MicrophoneState.Live)
         composeRule.onNodeWithContentDescription("Show view controls").performClick()
         stop.assertIsDisplayed()
+        backspace.assertIsDisplayed()
+        enter.assertIsDisplayed().performTouchInput { click() }
+        assertEquals(6, backend.keyEvents.size)
         signal.assertIsDisplayed()
         stop.performTouchInput { click() }
+        enter.assertDoesNotExist()
+        backspace.assertDoesNotExist()
         signal.assertDoesNotExist()
         composeRule.onNodeWithText("Double-tap to fit").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Hide view controls").performClick()
@@ -1294,6 +1438,10 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("microphone-confirm").performClick()
         composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
         signal.assertIsDisplayed()
+        enter.assertIsDisplayed()
+        backspace.assertIsDisplayed().performTouchInput { click() }
+        assertEquals(8, backend.keyEvents.size)
+        assertTrue(mic.state.value is MicrophoneState.Live)
         stop.assertIsDisplayed().performClick()
         assertEquals(MicrophoneState.Off, mic.state.value)
         assertEquals(3, mic.starts)
@@ -1313,6 +1461,7 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithText("Double-tap to zoom").assertDoesNotExist()
         composeRule.onNodeWithTag("microphone-quick-action").assertDoesNotExist()
         composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithText("Confirm before sharing microphone").assertDoesNotExist()
         val slider = composeRule.onNodeWithTag("quick-zoom-slider").performScrollTo()
         slider.performSemanticsAction(SemanticsActions.SetProgress) { it(87f) }
         composeRule.onNodeWithText("87%").performScrollTo().assertIsDisplayed()
@@ -3312,6 +3461,7 @@ class ConsoleScreenInstrumentedTest {
         features: ConsoleFeatureBundle = backend.features,
         onQuickZoomPercentChange: (Int) -> Unit = {},
         showPanBarInstructions: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
+        skipMicrophoneConfirmation: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
     ) {
         val console: @Composable () -> Unit = {
             ConsoleScreen(
@@ -3329,6 +3479,8 @@ class ConsoleScreenInstrumentedTest {
                 onQuickZoomPercentChange = onQuickZoomPercentChange,
                 showPanBarInstructions = showPanBarInstructions.value,
                 onShowPanBarInstructionsChange = { showPanBarInstructions.value = it },
+                skipMicrophoneConfirmation = skipMicrophoneConfirmation.value,
+                onSkipMicrophoneConfirmationChange = { skipMicrophoneConfirmation.value = it },
                 mjpegFrameDetectionEnabled = mjpegFrameDetectionEnabled,
                 onMjpegFrameDetectionEnabledChange = onMjpegFrameDetectionEnabledChange,
                 onPasswordChange = { _, _, password, _ -> password.fill('\u0000') },

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -19,22 +20,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,6 +74,7 @@ import org.nanokvm.mobile.runtime.MicrophoneControls
 import org.nanokvm.mobile.runtime.MicrophoneMeter
 import org.nanokvm.mobile.runtime.MicrophoneState
 import org.nanokvm.mobile.runtime.MicrophoneState.Failure
+import org.nanokvm.mobile.runtime.RemoteKey
 import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
 
 internal class MicrophoneAction(
@@ -76,6 +84,10 @@ internal class MicrophoneAction(
     val label: String,
     val status: String,
     val onClick: () -> Unit,
+    val skipConfirmation: Boolean,
+    val onSkipConfirmationChange: (Boolean) -> Unit,
+    val keysEnabled: Boolean,
+    val onKey: (RemoteKey) -> Unit,
 ) {
     val icon: ImageVector get() = if (active) Icons.Default.MicOff else Icons.Default.Mic
 }
@@ -87,6 +99,10 @@ internal fun microphoneAction(
     destination: ApprovedCoreDestination,
     name: String,
     connected: Boolean,
+    skipConfirmation: Boolean,
+    onSkipConfirmationChange: (Boolean) -> Unit,
+    pasteInProgress: Boolean,
+    onKey: (RemoteKey) -> Unit,
     closePanel: () -> Unit,
 ): MicrophoneAction {
     val current by controls.state.collectAsStateWithLifecycle()
@@ -96,20 +112,35 @@ internal fun microphoneAction(
     var confirm by remember(controls, destination, connected) { mutableStateOf(false) }
     val target = name.ifBlank { destination.authority }
     if (confirm && connected) {
+        // Cancelling or switching sessions discards the checkbox along with the dialog.
+        var skipNextTime by remember(controls, destination) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text(stringResource(R.string.mic_confirm_title, target)) },
             text = {
-                Text(
-                    stringResource(R.string.mic_confirm_body, destination.authority),
-                    Modifier.verticalScroll(rememberScrollState()),
-                )
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(stringResource(R.string.mic_confirm_body, destination.authority))
+                    Row(
+                        Modifier
+                            .padding(top = 8.dp)
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("microphone-skip-confirmation")
+                            .toggleable(skipNextTime, role = Role.Checkbox) { skipNextTime = it },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Checkbox(checked = skipNextTime, onCheckedChange = null)
+                        Text(stringResource(R.string.mic_dont_show_again), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         confirm = false
                         controls.start(destination)
+                        if (skipNextTime) onSkipConfirmationChange(true)
                     },
                     modifier = Modifier.testTag("microphone-confirm"),
                 ) { Text(stringResource(R.string.mic_start)) }
@@ -149,7 +180,7 @@ internal fun microphoneAction(
             confirmButton = {
                 if (state == Failure.PermissionDenied) {
                     TextButton(onClick = {
-                        // Returning from Android settings must still require a new confirmation.
+                        // Returning from Android settings must still require a fresh tap.
                         controls.stop()
                         try {
                             context.startActivity(
@@ -191,7 +222,18 @@ internal fun microphoneAction(
         }),
         onClick = {
             closePanel()
-            if (active) controls.stop() else if (connected) confirm = true
+            when {
+                active -> controls.stop()
+                connected && skipConfirmation -> controls.start(destination)
+                connected -> confirm = true
+            }
+        },
+        skipConfirmation = skipConfirmation,
+        onSkipConfirmationChange = onSkipConfirmationChange,
+        keysEnabled = connected && !pasteInProgress,
+        onKey = { key ->
+            // A completed tap belongs to this exact live sender, even during a quick restart.
+            if (meter != null && controls.state.value === state && connected && !pasteInProgress) onKey(key)
         },
     )
 }
@@ -213,7 +255,7 @@ internal fun MicrophoneShortcut(action: MicrophoneAction, showLabel: Boolean) {
     MicrophoneControl(action, expanded = showLabel, floating = false)
 }
 
-/** Floating fallback keeps the level and stop action available when the pad is hidden. */
+/** Keep the keys out of the pan gesture area and the Stop hit target. */
 @Composable
 internal fun MicrophoneControl(
     action: MicrophoneAction,
@@ -221,6 +263,56 @@ internal fun MicrophoneControl(
     expanded: Boolean,
     floating: Boolean = true,
 ) {
+    Row(
+        modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (action.meter != null) MicrophoneKeys(action)
+        MicrophoneStop(action, expanded, floating)
+    }
+}
+
+@Composable
+private fun MicrophoneKeys(action: MicrophoneAction) {
+    val colors = LocalConsoleColorScheme.current
+    Surface(
+        shape = CircleShape,
+        color = colors.controlSurfaceElevated,
+        border = BorderStroke(1.dp, colors.outline),
+        shadowElevation = 4.dp,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(
+                onClick = { action.onKey(RemoteKey.Backspace) },
+                enabled = action.keysEnabled,
+                modifier = Modifier.size(48.dp).testTag("microphone-backspace"),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Backspace,
+                    stringResource(R.string.mic_backspace),
+                    tint = if (action.keysEnabled) colors.onSurface else colors.onSurfaceMuted,
+                )
+            }
+            VerticalDivider(Modifier.height(20.dp), color = colors.outline)
+            IconButton(
+                onClick = { action.onKey(RemoteKey.Enter) },
+                enabled = action.keysEnabled,
+                modifier = Modifier.size(48.dp).testTag("microphone-enter"),
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardReturn,
+                    stringResource(R.string.mic_enter),
+                    tint = if (action.keysEnabled) colors.active else colors.onSurfaceMuted,
+                )
+            }
+        }
+    }
+}
+
+/** Floating fallback keeps the level and stop action available when the pad is hidden. */
+@Composable
+private fun MicrophoneStop(action: MicrophoneAction, expanded: Boolean, floating: Boolean) {
     val colors = LocalConsoleColorScheme.current
     val meter = action.meter
     val accent = if (meter != null) colors.critical else colors.warning
@@ -228,7 +320,7 @@ internal fun MicrophoneControl(
     val compact = !floating && !expanded
     Surface(
         onClick = action.onClick,
-        modifier = modifier
+        modifier = Modifier
             .then(if (compact) Modifier.size(48.dp) else Modifier.heightIn(min = 48.dp))
             .testTag("microphone-stop")
             .semantics {
@@ -251,7 +343,7 @@ internal fun MicrophoneControl(
                 MicrophoneWaveform(meter, Modifier.width(84.dp).height(32.dp))
             }
             if (expanded) {
-                Column(Modifier.widthIn(max = 144.dp).clearAndSetSemantics {}) {
+                Column(Modifier.weight(1f, fill = false).widthIn(max = 144.dp).clearAndSetSemantics {}) {
                     Text(action.status, style = MaterialTheme.typography.labelLarge, maxLines = 2)
                     Text(
                         action.destination, style = MaterialTheme.typography.labelSmall,

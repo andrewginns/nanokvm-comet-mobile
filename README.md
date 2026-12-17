@@ -55,7 +55,11 @@ The default zoom targets 78% of the available height. If the fitted picture alre
 
 ### Share your microphone with Comet
 
-Tap the mic beside the keyboard shortcut, check the destination and choose **Start sharing**. You can also use **Controls → Send microphone**. Select **Comet Microphone** on the computer connected to the Comet. The pan bar shows the phone’s input level while sharing. Drag, pinch and double-tap still work over the waveform.
+Tap the mic beside the keyboard shortcut or choose **Controls → Send microphone**. Check the destination and tap **Start sharing**. Select **Comet Microphone** as the input on the connected computer.
+
+Check **Don’t show again for this Comet** before starting to skip the confirmation next time. To bring it back, turn on **Controls → Confirm before sharing microphone**. Android may still ask for microphone permission.
+
+While sharing, use **Backspace** and **Enter** beside Stop to edit or submit text on the remote computer without opening the phone keyboard. The pan bar shows the phone’s input level. Drag, pinch and double-tap still work over the waveform.
 
 Tap the red stop button to end sharing. Leaving the app or disconnecting also stops the mic. Sharing stays off when you reconnect.
 

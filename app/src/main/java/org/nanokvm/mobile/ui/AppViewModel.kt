@@ -115,6 +115,7 @@ data class AppUiState(
     val profileCatalogResolved: Boolean = false,
     val reconnectOnLaunch: Boolean = false,
     val savedPasswordProfileIds: Set<String> = emptySet(),
+    val skippedMicrophonePrompts: Set<String> = emptySet(),
     val scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
     val quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
     val showPanBarInstructions: Boolean = false,
@@ -314,6 +315,11 @@ class AppViewModel internal constructor(
         setShowPanBarInstructions(enabled)
     }
 
+    fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) {
+        if ((mutableState.value.screen as? AppScreen.Console)?.profile != profile) return
+        persistConsoleDefault { profilesRepository.setSkipMicrophoneConfirmation(profile, skip) }
+    }
+
     private fun persistConsoleDefault(write: suspend AppSettingsStore.() -> Unit) {
         viewModelScope.launch {
             try {
@@ -388,6 +394,7 @@ class AppViewModel internal constructor(
                                 profiles = catalog.profiles,
                                 profileCatalogResolved = true,
                                 reconnectOnLaunch = catalog.reconnectOnLaunch,
+                                skippedMicrophonePrompts = catalog.skippedMicrophonePrompts,
                                 savedPasswordProfileIds = credentialIds,
                                 profileStorageIssue = null,
                                 profileStorageBusy = false,
@@ -399,6 +406,7 @@ class AppViewModel internal constructor(
                             profiles = emptyList(),
                             profileCatalogResolved = true,
                             savedPasswordProfileIds = emptySet(),
+                            skippedMicrophonePrompts = emptySet(),
                             profileStorageIssue = ProfileStorageIssue.Corrupted,
                             profileStorageBusy = false,
                         )
@@ -408,6 +416,7 @@ class AppViewModel internal constructor(
                             profiles = emptyList(),
                             profileCatalogResolved = true,
                             savedPasswordProfileIds = emptySet(),
+                            skippedMicrophonePrompts = emptySet(),
                             profileStorageIssue = ProfileStorageIssue.Unavailable,
                             profileStorageBusy = false,
                         )

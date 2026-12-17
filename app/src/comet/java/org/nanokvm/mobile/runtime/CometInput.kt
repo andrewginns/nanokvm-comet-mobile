@@ -85,9 +85,11 @@ internal class CometInput(
 
     fun tap(key: RemoteKey, context: RemoteTextEditContext) {
         enqueue { owner -> runCurrent(owner) {
-            if (context.isValid) {
-                keyNow(key.webCode(), true)
-                keyNow(key.webCode(), false)
+            val code = key.webCode()
+            // A toolbar tap must not release a key still held on a physical keyboard.
+            if (context.isValid && code !in keys) {
+                keyNow(code, true)
+                keyNow(code, false)
             }
         } }
     }

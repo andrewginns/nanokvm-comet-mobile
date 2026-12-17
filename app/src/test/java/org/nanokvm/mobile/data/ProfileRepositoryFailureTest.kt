@@ -9,9 +9,94 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProfileRepositoryFailureTest {
+    @Test
+    fun `mic confirmation is remembered only for the selected profile and can be restored`() = runTest {
+        val store = FakePreferencesDataStore()
+        val repository = ProfileRepository(store)
+        val desk = HostProfile.Default.copy(id = "desk")
+        val other = desk.copy(id = "second")
+        repository.upsert(desk)
+        repository.upsert(other)
+        suspend fun skipped() = (ProfileRepository(store).profiles.first() as ProfileCatalogState.Ready)
+            .skippedMicrophonePrompts
+        assertTrue(skipped().isEmpty())
+        repository.setSkipMicrophoneConfirmation(desk, true)
+        assertEquals(setOf(desk.microphonePromptKey()), skipped())
+        assertFalse(other.microphonePromptKey() in skipped())
+        repository.upsert(desk.copy(name = "Office"))
+        assertEquals(setOf(desk.microphonePromptKey()), skipped())
+        repository.setSkipMicrophoneConfirmation(other, true)
+        repository.setSkipMicrophoneConfirmation(desk, false)
+        assertEquals(setOf(other.microphonePromptKey()), skipped())
+        repository.delete(other.id)
+        repository.setSkipMicrophoneConfirmation(other, true)
+        repository.upsert(other)
+        assertTrue(skipped().isEmpty())
+        repository.setSkipMicrophoneConfirmation(other, true)
+        repository.reset()
+        repository.upsert(other)
+        assertTrue(skipped().isEmpty())
+    }
+
+    @Test
+    fun `replacing a host port login or pin restores the microphone prompt even when changed back`() = runTest {
+        val desk = HostProfile.Default.copy(id = "desk")
+        val pin = List(32) { "AB" }.joinToString(":")
+        for (changed in listOf(
+            desk.copy(host = "192.0.2.7"), desk.copy(port = 8443),
+            desk.copy(username = "other"), desk.copy(trustedCertificateSha256 = pin),
+        )) {
+            val repo = ProfileRepository(FakePreferencesDataStore())
+            repo.upsert(desk)
+            repo.setSkipMicrophoneConfirmation(desk, true)
+            assertNotEquals(desk.microphonePromptKey(), changed.microphonePromptKey())
+            repo.upsert(changed)
+            assertEquals(ProfileCatalogState.Ready(listOf(changed)), repo.profiles.first())
+            repo.setSkipMicrophoneConfirmation(desk, true)
+            assertEquals(ProfileCatalogState.Ready(listOf(changed)), repo.profiles.first())
+            repo.upsert(desk)
+            assertEquals(ProfileCatalogState.Ready(listOf(desk)), repo.profiles.first())
+        }
+    }
+
+    @Test
+    fun `a connection approved once cannot change profile trust or skip another certificate's prompt`() = runTest {
+        val repo = ProfileRepository(FakePreferencesDataStore())
+        val desk = HostProfile.Default.copy(id = "desk")
+        repo.upsert(desk)
+        val once = desk.copy(trustedCertificateSha256 = List(32) { "CD" }.joinToString(":"))
+        repo.setSkipMicrophoneConfirmation(once, true)
+        val catalog = repo.profiles.first() as ProfileCatalogState.Ready
+        assertEquals(desk, catalog.profiles.single())
+        assertEquals(setOf(once.microphonePromptKey()), catalog.skippedMicrophonePrompts)
+        assertFalse(desk.microphonePromptKey() in catalog.skippedMicrophonePrompts)
+        assertFalse(once.copy(trustedCertificateSha256 = "EF".repeat(32)).microphonePromptKey() in catalog.skippedMicrophonePrompts)
+        repo.setSkipMicrophoneConfirmation(once.copy(host = "192.0.2.101"), true)
+        assertEquals(catalog, repo.profiles.first())
+    }
+
+    @Test
+    fun `connecting once after a certificate change keeps the saved pin and prompts for the old leaf`() = runTest {
+        val repo = ProfileRepository(FakePreferencesDataStore())
+        val saved = HostProfile.Default.copy(trustedCertificateSha256 = List(32) { "AB" }.joinToString(":"))
+        val temporary = saved.copy(trustedCertificateSha256 = List(32) { "CD" }.joinToString(":"))
+        repo.upsert(saved)
+        repo.setSkipMicrophoneConfirmation(temporary, true)
+        repo.setSkipMicrophoneConfirmation(saved, false)
+        val catalog = repo.profiles.first() as ProfileCatalogState.Ready
+        assertEquals(listOf(saved), catalog.profiles)
+        assertEquals(setOf(temporary.microphonePromptKey()), catalog.skippedMicrophonePrompts)
+        assertFalse(saved.microphonePromptKey() in catalog.skippedMicrophonePrompts)
+        repo.setSkipMicrophoneConfirmation(temporary, false)
+        assertEquals(ProfileCatalogState.Ready(listOf(saved)), repo.profiles.first())
+    }
+
     @Test
     fun `remembered connection follows its saved ID and is cleared on delete or reset`() = runTest {
         val store = FakePreferencesDataStore()

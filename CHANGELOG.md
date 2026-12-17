@@ -9,6 +9,12 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### Comet Mobile 0.1.10 (12)
+
+- Check **Don’t show again for this Comet** when you start sharing. Future taps on the mic skip the confirmation for that profile. To restore it, turn on **Controls → Confirm before sharing microphone**.
+- Tap **Backspace** or **Enter** beside Stop to send a keystroke to the connected computer without opening the phone keyboard. The keys stay available when you hide the pan bar.
+- On Android 10 and later, Comet can recover from a local H.264 decoder failure by trying a different software decoder once. If decoding still fails, the console identifies the video error.
+
 ### NanoKVM Mobile 0.3.27 (37) and Comet Mobile 0.1.9 (11)
 
 - Double-tap or double-click the pan bar to zoom in. The picture uses 78% of the available height by default. Double-tap again to fit. Adjust **Double-tap zoom** in Settings or the console controls.

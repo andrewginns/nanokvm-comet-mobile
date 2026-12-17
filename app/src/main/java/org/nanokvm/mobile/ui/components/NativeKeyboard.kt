@@ -17,10 +17,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -78,6 +80,7 @@ fun ConsoleKeyboard(
     correctionContextKey: Any? = null,
     compact: Boolean = false,
     expanded: Boolean = false,
+    iconOnlyExtraKeys: Boolean = false,
     onToggleExtraKeys: () -> Unit = {},
 ) {
     val consoleColors = LocalConsoleColorScheme.current
@@ -178,6 +181,25 @@ fun ConsoleKeyboard(
         )
     }.joinToString("+")
     if (compact && !expanded) {
+        if (iconOnlyExtraKeys && recoveryText == null && activeModifiers.isEmpty()) {
+            IconButton(
+                onClick = onToggleExtraKeys,
+                modifier = Modifier.size(48.dp).testTag("console-extra-keys"),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = consoleColors.controlSurfaceElevated,
+                    contentColor = consoleColors.onSurface,
+                ) {
+                    Icon(
+                        Icons.Default.KeyboardArrowUp,
+                        stringResource(R.string.console_extra_keys),
+                        Modifier.padding(7.dp),
+                    )
+                }
+            }
+            return
+        }
         AssistChip(
             onClick = onToggleExtraKeys,
             modifier = Modifier.testTag("console-extra-keys").heightIn(min = 48.dp).widthIn(max = 160.dp),
@@ -481,7 +503,9 @@ private fun NativeImeHost(
     }
     val view = sinkView
     DisposableEffect(view, contextBoundary) {
-        val unregister = view?.let { contextBoundary?.register { it.clearCorrectionContext() } }
+        val unregister = view?.let { editor ->
+            contextBoundary?.register(onToolbarKey = editor::sendToolbarKey) { editor.clearCorrectionContext() }
+        }
         onDispose { unregister?.invoke() }
     }
 }

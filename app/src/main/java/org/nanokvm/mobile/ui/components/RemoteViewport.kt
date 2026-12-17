@@ -28,6 +28,7 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -1187,7 +1188,7 @@ private fun ViewNavigationControls(
         shadowElevation = 6.dp,
     ) {
         Column(Modifier.padding(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
                 NavigationButton(
                     stringResource(R.string.console_pan_view_left),
                     Icons.Default.KeyboardArrowLeft,

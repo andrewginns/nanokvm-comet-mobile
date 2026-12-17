@@ -3,7 +3,12 @@
     <string name="mic_send">Send microphone</string>
     <string name="mic_short">Mic</string>
     <string name="mic_confirm_title">Send microphone to %1$s?</string>
-    <string name="mic_confirm_body">Your phone’s microphone will be sent to the computer connected to %1$s. Select Comet Microphone as the computer’s input.\n\nTap the red stop button to end sharing. Sharing also stops when you leave the app or the session ends.</string>
+    <string name="mic_confirm_body">Your phone’s mic will stream to the computer connected to %1$s. Select Comet Microphone as its input.\n\nTap Stop to end sharing. Leaving the app or disconnecting also stops the mic.</string>
+    <string name="mic_dont_show_again">Don’t show again for this Comet</string>
+    <string name="mic_confirm_setting">Confirm before sharing microphone</string>
+    <string name="mic_confirm_description">Applies to this Comet. Android may still ask for mic access.</string>
+    <string name="mic_backspace">Backspace</string>
+    <string name="mic_enter">Enter</string>
     <string name="mic_start">Start sharing</string>
     <string name="mic_stop">Stop microphone</string>
     <string name="mic_cancel">Cancel microphone setup</string>

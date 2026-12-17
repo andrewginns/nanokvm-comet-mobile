@@ -10,6 +10,27 @@ import org.nanokvm.protocol.CometHid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CometInputTest {
+    @Test fun toolbarTapsSendOnePairAndNeverReleaseAPhysicallyHeldKey() = runTest {
+        val sent = mutableListOf<String>()
+        val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})
+        val context = RemoteTextEditContext()
+        for (key in listOf(RemoteKey.Backspace, RemoteKey.Enter)) {
+            val down = CometHid.key(key.name, true).hex()
+            val up = CometHid.key(key.name, false).hex()
+            input.key(key, true)
+            input.tap(key, context)
+            runCurrent()
+            assertEquals(listOf(down), sent)
+            input.key(key, false)
+            input.tap(key, context)
+            input.tap(key, context)
+            runCurrent()
+            assertEquals(listOf(down, up, down, up, down, up), sent)
+            sent.clear()
+        }
+        input.retire()
+    }
+
     @Test fun queuedTapsKeepTheirTargetsAndReleaseBeforeTheNextMotion() = runTest {
         val sent = mutableListOf<String>()
         val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})

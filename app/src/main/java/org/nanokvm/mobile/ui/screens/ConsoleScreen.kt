@@ -9,6 +9,7 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -308,6 +309,8 @@ internal fun ConsoleScreen(
     onQuickZoomPercentChange: (Int) -> Unit = {},
     showPanBarInstructions: Boolean = false,
     onShowPanBarInstructionsChange: (Boolean) -> Unit = {},
+    skipMicrophoneConfirmation: Boolean = false,
+    onSkipMicrophoneConfirmationChange: (Boolean) -> Unit = {},
     mjpegFrameDetectionEnabled: Boolean = false,
     onMjpegFrameDetectionEnabledChange: (Boolean) -> Unit,
     passwordChangeInProgress: Boolean = false,
@@ -468,7 +471,16 @@ internal fun ConsoleScreen(
         sessionGeneration = session.sessionGeneration,
     )
     val microphone = features.microphone?.let {
-        microphoneAction(it, currentCoreDestination, profile.name, session.connection.isSessionUsable) {
+        microphoneAction(
+            controls = it,
+            destination = currentCoreDestination,
+            name = profile.name,
+            connected = session.connection.isSessionUsable,
+            skipConfirmation = skipMicrophoneConfirmation,
+            onSkipConfirmationChange = onSkipMicrophoneConfirmationChange,
+            pasteInProgress = session.pasteProgress != null,
+            onKey = keyboardContextBoundary::sendToolbarKey,
+        ) {
             controlsExpanded = false
         }
     }
@@ -925,6 +937,8 @@ internal fun ConsoleScreen(
             microphone = microphone,
             keyboardVisible = typing,
             compactTyping = compactTyping,
+            iconOnlyExtraKeys = compactTyping && microphone?.meter != null &&
+                (availableWidth < 416.dp || density.fontScale > 1.2f),
             extraKeysExpanded = extraKeysExpanded,
             onToggleExtraKeys = { extraKeysExpanded = !extraKeysExpanded },
             keyboardLayout = keyboardLayout,
@@ -932,6 +946,7 @@ internal fun ConsoleScreen(
                 !(controlsExpanded && controlsBelowVideo),
             quickActionsVisible = !controlsExpanded && !dockTabletopTools && !extraKeysExpanded,
             showQuickActionLabels = !compactWidth &&
+                (microphone?.meter == null || availableWidth >= 720.dp) &&
                 availableHeight.value >= COMPACT_PORTRAIT_MIN_HEIGHT_DP &&
                 LocalDensity.current.fontScale < LARGE_TEXT_LAYOUT_FONT_SCALE,
             viewportCommand = viewportCommand,
@@ -1102,11 +1117,11 @@ internal fun ConsoleScreen(
                         ConsoleMainContent(consoleContentState) {
                             if (!dockTabletopTools) keyboardContent(consoleContentState)
                         }
-                        if (microphone?.active == true && !consoleContentState.viewNavigationVisible) {
+                        if (microphone?.active == true && !compactTyping && !consoleContentState.viewNavigationVisible) {
                             MicrophoneControl(
                                 microphone,
                                 Modifier.align(Alignment.TopEnd).padding(8.dp),
-                                expanded = !compactTyping,
+                                expanded = microphone.meter == null || availableWidth >= 400.dp,
                             )
                         }
                         if (pointerCaptureState != PointerCaptureState.Idle) {
@@ -1647,6 +1662,7 @@ private data class ConsoleContentState(
     val microphone: MicrophoneAction?,
     val keyboardVisible: Boolean,
     val compactTyping: Boolean,
+    val iconOnlyExtraKeys: Boolean,
     val extraKeysExpanded: Boolean,
     val onToggleExtraKeys: () -> Unit,
     val keyboardLayout: KeyboardLayout,
@@ -1736,7 +1752,8 @@ private fun ConsoleBody(
 ) {
     val consoleColors = LocalConsoleColorScheme.current
     val compactKeysClosed = compactTyping && !extraKeysExpanded
-    ViewportWithKeyboard(modifier, keyboardVisible, compactKeysClosed, keyboard) {
+    val inlineMic = compactTyping && microphone?.active == true
+    ViewportWithKeyboard(modifier, keyboardVisible, compactKeysClosed, inlineMic, keyboard) {
         Box(Modifier.fillMaxSize()) {
             RemoteViewport(
                 input = input,
@@ -1776,7 +1793,7 @@ private fun ConsoleBody(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            if (quickActionsVisible && !viewNavigationVisible && session.connection.isSessionUsable) {
+            if (quickActionsVisible && !inlineMic && !viewNavigationVisible && session.connection.isSessionUsable) {
                 ConsoleQuickActions(
                     session = session,
                     microphoneShortcut = microphone?.takeUnless { it.active || compactTyping },
@@ -2000,6 +2017,7 @@ private fun ViewportWithKeyboard(
     modifier: Modifier,
     keyboardVisible: Boolean,
     compactKeysClosed: Boolean,
+    inlineMic: Boolean,
     keyboard: @Composable () -> Unit,
     viewport: @Composable () -> Unit,
 ) {
@@ -2012,15 +2030,17 @@ private fun ViewportWithKeyboard(
     ) { children, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        // Three 48 dp actions and the edge insets stay clear of the Extra keys button.
-        val keysWidth = if (compactKeysClosed) (width - 168.dp.roundToPx()).coerceAtLeast(0) else width
+        // Without the mic row, leave the three floating actions clear of the Extra keys button.
+        val inset = if (inlineMic) 6.dp else 8.dp
+        val reserved = if (inlineMic) inset * 2 else 168.dp
+        val keysWidth = if (compactKeysClosed) (width - reserved.roundToPx()).coerceAtLeast(0) else width
         val keys = children[1].measure(Constraints(maxWidth = keysWidth, maxHeight = height))
         val previewHeight = if (!keyboardVisible || compactKeysClosed) height else height - keys.height
         val preview = children[0].measure(Constraints.fixed(width, previewHeight))
         layout(width, height) {
             preview.placeRelative(0, 0)
             if (compactKeysClosed) {
-                keys.placeRelative(8.dp.roundToPx(), (height - keys.height) / 2)
+                keys.placeRelative(inset.roundToPx(), (height - keys.height) / 2)
             } else {
                 keys.placeRelative(0, height - keys.height)
             }
@@ -2030,6 +2050,37 @@ private fun ViewportWithKeyboard(
 
 @Composable
 private fun ConsoleKeyboardContent(state: ConsoleContentState) {
+    // Very little height can remain above a landscape IME. Pin Stop and the two dictation
+    // keys next to the accessory instead of overlaying the buttons for closing the keyboard.
+    val mic = state.microphone?.takeIf { state.compactTyping && it.active }
+    val showShortcuts = mic != null && state.quickActionsVisible && state.session.connection.isSessionUsable
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val accessory = if (mic == null) Modifier else Modifier.weight(1f)
+        Row(accessory, verticalAlignment = Alignment.CenterVertically) {
+            Box { KeyboardAccessory(state) }
+            if (showShortcuts) {
+                ConsoleQuickActions(
+                    session = state.session,
+                    keyboardVisible = state.keyboardVisible,
+                    showLabels = false,
+                    onKeyboard = state.onKeyboard,
+                    onClipboard = state.onClipboard,
+                    onOpenControls = state.onOpenControls,
+                    // Changing a scroll container around the native editor can dismiss the IME.
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                )
+            }
+        }
+        if (mic != null) {
+            BoxWithConstraints {
+                MicrophoneControl(mic, expanded = false, floating = maxWidth >= 500.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyboardAccessory(state: ConsoleContentState) {
     ConsoleKeyboard(
         input = state.input,
         contextBoundary = state.keyboardContextBoundary,
@@ -2037,6 +2088,7 @@ private fun ConsoleKeyboardContent(state: ConsoleContentState) {
         visible = state.keyboardVisible,
         compact = state.compactTyping,
         expanded = state.extraKeysExpanded,
+        iconOnlyExtraKeys = state.iconOnlyExtraKeys,
         onToggleExtraKeys = state.onToggleExtraKeys,
         releaseGeneration = state.session.inputReleaseGeneration,
         interceptLocalEscape = state.immersiveMode,
@@ -2137,8 +2189,7 @@ private fun ConsoleQuickActions(
     val statusDescription = listOf(connectionStatus, sessionSummary)
         .filter(String::isNotBlank)
         .joinToString(stringResource(R.string.console_status_separator))
-    val actionItems: @Composable () -> Unit = {
-        if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabels)
+    val consoleActions: @Composable () -> Unit = {
         ConsoleQuickAction(
             icon = Icons.Default.Keyboard,
             visibleLabel = keyboardLabel.takeIf { showLabels },
@@ -2175,11 +2226,14 @@ private fun ConsoleQuickActions(
     }
     if (!showLabels) {
         Box(modifier.testTag("console-quick-actions")) {
-            Row(
+            FlowRow(
                 modifier = Modifier.testTag("console-quick-actions-icons"),
-                verticalAlignment = Alignment.CenterVertically,
+                itemVerticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
             ) {
-                actionItems()
+                // On narrow windows, keep both groups intact when the mic adds its two keys.
+                if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabel = false)
+                Row(verticalAlignment = Alignment.CenterVertically) { consoleActions() }
             }
         }
         return
@@ -2199,7 +2253,8 @@ private fun ConsoleQuickActions(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            actionItems()
+            if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabel = true)
+            consoleActions()
         }
     }
 }
@@ -2846,6 +2901,16 @@ private fun ConsoleControlContent(
             showPanBarInstructions, onShowPanBarInstructionsChange,
             Modifier.padding(horizontal = 12.dp),
         )
+        if (microphone != null) {
+            Box(Modifier.padding(horizontal = 12.dp)) {
+                SettingsSwitch(
+                    title = stringResource(R.string.mic_confirm_setting),
+                    description = stringResource(R.string.mic_confirm_description),
+                    checked = !microphone.skipConfirmation,
+                    onCheckedChange = { microphone.onSkipConfirmationChange(!it) },
+                )
+            }
+        }
         SheetAction(
             Icons.Default.LinkOff,
             stringResource(R.string.console_disconnect),

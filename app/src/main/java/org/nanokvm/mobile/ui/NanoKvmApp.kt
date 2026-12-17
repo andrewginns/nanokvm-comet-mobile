@@ -62,6 +62,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import org.nanokvm.mobile.R
 import org.nanokvm.mobile.clipboard.ClipboardGateway
 import org.nanokvm.mobile.data.HostProfile
+import org.nanokvm.mobile.data.microphonePromptKey
 import org.nanokvm.mobile.security.CredentialAuthenticator
 import org.nanokvm.mobile.ui.components.ConnectionPulse
 import org.nanokvm.mobile.ui.screens.CertificateReviewScreen
@@ -212,6 +213,11 @@ fun NanoKvmApp(
                     is AppScreen.Console -> ConsoleScreen(
                         profile = screen.profile,
                         session = state.backendSession,
+                        skipMicrophoneConfirmation = state.skippedMicrophonePrompts.isNotEmpty() &&
+                            remember(screen.profile) { screen.profile.microphonePromptKey() } in state.skippedMicrophonePrompts,
+                        onSkipMicrophoneConfirmationChange = {
+                            viewModel.setSkipMicrophoneConfirmation(screen.profile, it)
+                        },
                         scrollSensitivity = state.scrollSensitivity,
                         quickZoomPercent = state.quickZoomPercent,
                         onQuickZoomPercentChange = viewModel::setQuickZoomPercent,

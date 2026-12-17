@@ -31,6 +31,7 @@ import org.junit.Before
 import org.junit.Test
 import org.nanokvm.mobile.DeviceTarget
 import org.nanokvm.mobile.data.HostProfile
+import org.nanokvm.mobile.data.microphonePromptKey
 import org.nanokvm.mobile.clipboard.ClipboardPayloadAnalyzer
 import org.nanokvm.mobile.data.AppSettings
 import org.nanokvm.mobile.data.AppSettingsStore
@@ -107,6 +108,33 @@ class AppViewModelTest {
 
         assertEquals(listOf(2.5f), settings.savedSensitivities)
         assertEquals(2.5f, viewModel.state.value.scrollSensitivity)
+    }
+
+    @Test
+    fun microphonePromptChoiceOnlyWritesForTheCurrentConsole() = runTest(dispatcher) {
+        val desk = HostProfile.Default
+        val other = desk.copy(id = "other")
+        val repository = FakeProfilesRepository(ProfileCatalogState.Ready(listOf(desk, other)))
+        val viewModel = viewModel(repository, FakeSavedCredentials(), FakeConsoleBackend())
+        advanceUntilIdle()
+        viewModel.setSkipMicrophoneConfirmation(desk, true)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.skippedMicrophonePrompts.isEmpty())
+        connectConsole(viewModel, desk)
+        viewModel.setSkipMicrophoneConfirmation(desk, true)
+        viewModel.setSkipMicrophoneConfirmation(other, true)
+        advanceUntilIdle()
+        assertEquals(setOf(desk.microphonePromptKey()), viewModel.state.value.skippedMicrophonePrompts)
+        viewModel.disconnect()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.screen is AppScreen.Profiles)
+        viewModel.setSkipMicrophoneConfirmation(desk, false)
+        advanceUntilIdle()
+        assertEquals(setOf(desk.microphonePromptKey()), viewModel.state.value.skippedMicrophonePrompts)
+        connectConsole(viewModel, desk)
+        viewModel.setSkipMicrophoneConfirmation(desk, false)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.skippedMicrophonePrompts.isEmpty())
     }
 
     @Test
@@ -1566,6 +1594,13 @@ private class FakeProfilesRepository(
     override suspend fun setReconnectOnLaunch(enabled: Boolean) {
         val catalog = mutableProfiles.value as ProfileCatalogState.Ready
         mutableProfiles.value = catalog.copy(reconnectOnLaunch = enabled)
+    }
+
+    override suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) {
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        val key = profile.microphonePromptKey()
+        val existing = catalog.skippedMicrophonePrompts
+        mutableProfiles.value = catalog.copy(skippedMicrophonePrompts = if (skip) existing + key else existing - key)
     }
 
     override suspend fun recordConnectedProfile(profileId: String) {

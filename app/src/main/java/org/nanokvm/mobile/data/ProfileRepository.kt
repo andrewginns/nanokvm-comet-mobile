@@ -12,6 +12,8 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
+import java.security.MessageDigest
+import java.util.Base64
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +26,17 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 private val profileStorageCorruptedKey = booleanPreferencesKey("profile_storage_corrupted")
+private const val MIC_PROMPT_PREFIX = "skip_microphone_confirmation_"
+private fun micPromptPreference(profileId: String) = stringPreferencesKey(MIC_PROMPT_PREFIX + profileId)
+
+/**
+ * A local UI preference, never an Android permission or certificate pin. Include the actual
+ * certificate for a "Connect once" session without copying that pin into trusted profiles.
+ */
+internal fun HostProfile.microphonePromptKey(): String {
+    val destination = listOf(id, baseUrl, username, trustedCertificateSha256.orEmpty()).joinToString("\u0000")
+    return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(destination.encodeToByteArray()))
+}
 
 internal val profilePreferencesCorruptionHandler: ReplaceFileCorruptionHandler<Preferences> =
     ReplaceFileCorruptionHandler {
@@ -40,6 +53,7 @@ sealed interface ProfileCatalogState {
         val profiles: List<HostProfile>,
         val reconnectOnLaunch: Boolean = false,
         val lastConnectedProfileId: String? = null,
+        val skippedMicrophonePrompts: Set<String> = emptySet(),
     ) : ProfileCatalogState
     data object Corrupted : ProfileCatalogState
     data object Unavailable : ProfileCatalogState
@@ -52,6 +66,7 @@ interface ProfilesRepository {
     suspend fun reset()
     suspend fun setReconnectOnLaunch(enabled: Boolean)
     suspend fun recordConnectedProfile(profileId: String)
+    suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean)
 }
 
 class ProfileRepository internal constructor(
@@ -79,6 +94,9 @@ class ProfileRepository internal constructor(
                 profiles = profiles,
                 reconnectOnLaunch = preferences[reconnectOnLaunchKey] ?: false,
                 lastConnectedProfileId = preferences[lastConnectedProfileKey],
+                skippedMicrophonePrompts = profiles.mapNotNullTo(mutableSetOf()) {
+                    preferences[micPromptPreference(it.id)]
+                },
             )
         }
         .catch { error ->
@@ -95,6 +113,12 @@ class ProfileRepository internal constructor(
         dataStore.edit { preferences ->
             val current = decodeForWrite(preferences).toMutableList()
             val index = current.indexOfFirst { it.id == profile.id }
+            val prompt = micPromptPreference(profile.id)
+            if (preferences[prompt] != null &&
+                current.getOrNull(index)?.microphonePromptKey() != profile.microphonePromptKey()
+            ) {
+                preferences.remove(prompt)
+            }
             if (index >= 0) current[index] = profile else current += profile
             preferences[profilesKey] = ProfileCodec.encode(current)
         }
@@ -105,6 +129,7 @@ class ProfileRepository internal constructor(
         dataStore.edit { preferences ->
             val remaining = decodeForWrite(preferences).filterNot { it.id == profileId }
             preferences[profilesKey] = ProfileCodec.encode(remaining)
+            preferences.remove(micPromptPreference(profileId))
             if (preferences[lastConnectedProfileKey] == profileId) {
                 preferences.remove(lastConnectedProfileKey)
             }
@@ -116,6 +141,8 @@ class ProfileRepository internal constructor(
         dataStore.edit { preferences ->
             preferences.remove(profileStorageCorruptedKey)
             preferences.remove(lastConnectedProfileKey)
+            preferences.asMap().keys.filter { it.name.startsWith(MIC_PROMPT_PREFIX) }
+                .forEach { preferences.remove(it) }
             preferences[profilesKey] = ProfileCodec.encode(emptyList())
         }
         Unit
@@ -137,6 +164,22 @@ class ProfileRepository internal constructor(
         }
         Unit
     }
+
+    override suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) =
+        withContext(ioDispatcher) {
+            dataStore.edit { preferences ->
+                val saved = decodeForWrite(preferences).firstOrNull { it.id == profile.id } ?: return@edit
+                if (saved.baseUrl != profile.baseUrl || saved.username != profile.username) return@edit
+                // A changed certificate can be approved for just this connection. Bind the
+                // choice to the approved leaf without replacing the saved certificate.
+                if (saved.trustedCertificateSha256 != null && profile.trustedCertificateSha256 == null) return@edit
+                val key = micPromptPreference(profile.id)
+                val destination = profile.microphonePromptKey()
+                if (skip) preferences[key] = destination
+                else if (preferences[key] == destination) preferences.remove(key)
+            }
+            Unit
+        }
 
     private fun decodeForWrite(preferences: Preferences): List<HostProfile> {
         if (preferences[profileStorageCorruptedKey] == true) {
