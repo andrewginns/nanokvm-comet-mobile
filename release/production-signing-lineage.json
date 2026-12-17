@@ -6,8 +6,8 @@
   "firstProductionVersionName": "0.3.6",
   "firstProductionVersionCode": 13,
   "previousProduction": {
-    "versionName": "0.3.25",
-    "versionCode": 35,
-    "apkSha256": "7f1dbaea58275c297a239cd320086202fd99085f0e7e7eac09a810ce18e2809f"
+    "versionName": "0.3.26",
+    "versionCode": 36,
+    "apkSha256": "80da8dbefdc6dc7c3f0447e374e7107142ede3c01eb591e5c7a8027d4b4addaf"
   }
 }

@@ -28,6 +28,7 @@ class CometMicrophoneTest {
         var sends = 0
         var muted = false
         var released = false
+        val meter = MicrophoneMeter()
         var preflight: suspend () -> Unit = {}
         var transmit: suspend (() -> Unit) -> Unit = { live -> live(); awaitCancellation() }
         override suspend fun checkUsb(): CometUsbMicrophone {
@@ -36,9 +37,9 @@ class CometMicrophoneTest {
             return usb
         }
         override fun hasPermission() = allowed
-        override suspend fun send(onLive: () -> Unit) {
+        override suspend fun send(onLive: (MicrophoneMeter) -> Unit) {
             sends++
-            try { transmit(onLive) } finally { released = true }
+            try { transmit { onLive(meter) } } finally { released = true }
         }
         override fun mute() { muted = true }
     }
@@ -125,7 +126,7 @@ class CometMicrophoneTest {
         old.allowed = true
         mic.permissionResult(mic.state.value as MicrophoneState.PermissionRequest, true)
         runCurrent()
-        assertEquals(MicrophoneState.Live, mic.state.value)
+        assertSame(old.meter, (mic.state.value as MicrophoneState.Live).meter)
         mic.start(target)
         assertEquals(1, old.sends)
         mic.stop()
@@ -139,7 +140,7 @@ class CometMicrophoneTest {
         runCurrent()
         assertTrue(old.released)
         assertEquals(1, next.sends)
-        assertEquals(MicrophoneState.Live, mic.state.value)
+        assertSame(next.meter, (mic.state.value as MicrophoneState.Live).meter)
         mic.stop()
         advanceUntilIdle()
         assertTrue(next.released)

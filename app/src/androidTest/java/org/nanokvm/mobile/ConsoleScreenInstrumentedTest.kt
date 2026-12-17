@@ -48,6 +48,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
@@ -113,6 +115,9 @@ import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.ConsoleMessage
 import org.nanokvm.mobile.runtime.withActionFeedback
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.MicrophoneControls
+import org.nanokvm.mobile.runtime.MicrophoneMeter
+import org.nanokvm.mobile.runtime.MicrophoneState
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.NanoKvmDeviceStatus
 import org.nanokvm.mobile.runtime.NanoKvmNetworkInterfaceStatus
@@ -1210,6 +1215,115 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
+    fun microphoneShortcutConfirmsShowsRealLevelsAndStopsWithOrWithoutThePad() {
+        val mic = object : MicrophoneControls {
+            override val state = MutableStateFlow<MicrophoneState>(MicrophoneState.Off)
+            var starts = 0
+            override fun start(destination: ApprovedCoreDestination) {
+                assertEquals(ApprovedCoreDestination(profile.id, profile.authority, 7L), destination)
+                starts++
+                state.value = MicrophoneState.Checking
+            }
+            override fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean) = Unit
+            override fun stop() { state.value = MicrophoneState.Off }
+        }
+        renderConsole(
+            virtualWindow = DpSize(360.dp, 740.dp),
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            showPanBarInstructions = mutableStateOf(true),
+        )
+        val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val signal = composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true)
+        val pad = composeRule.onNodeWithTag("view-navigation-pad")
+        val startBounds = pad.fetchSemanticsNode().boundsInRoot
+        val tips = composeRule.onNodeWithText("Double-tap to zoom")
+        tips.assertIsDisplayed()
+        shortcut.assertIsDisplayed().performClick()
+        assertEquals(0, mic.starts)
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        stop.assertIsDisplayed()
+        signal.assertDoesNotExist()
+        stop.performClick()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+
+        shortcut.performClick()
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        val meter = MicrophoneMeter()
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(meter) }
+        signal.assertIsDisplayed()
+        assertEquals(startBounds, pad.fetchSemanticsNode().boundsInRoot)
+        val waveBounds = signal.fetchSemanticsNode().boundsInRoot
+        val panel = composeRule.onNodeWithTag("view-navigation-panel").fetchSemanticsNode().boundsInRoot
+        assertEquals(startBounds.width, waveBounds.width, 1f)
+        assertTrue(waveBounds.width > panel.width / 2)
+        tips.assertDoesNotExist()
+        // The bright trace leaves the centre line only when PCM data arrives.
+        fun hasSignal(): Boolean {
+            val pixels = signal.captureToImage().asAndroidBitmap()
+            val y = pixels.height / 4
+            return (0 until pixels.width).any { x ->
+                val color = pixels.getPixel(x, y)
+                Color.blue(color) > 110 && Color.blue(color) - Color.red(color) > 22
+            }
+        }
+        assertFalse("No signal before a capture block arrives", hasSignal())
+        repeat(12) {
+            meter.acceptPcm16(java.nio.ByteBuffer.wrap(byteArrayOf(0, 64, 0, -64)), 4)
+            composeRule.mainClock.advanceTimeBy(32)
+        }
+        assertTrue("Incoming audio should change the waveform", hasSignal())
+        composeRule.mainClock.advanceTimeBy(1800)
+        assertFalse("Silence should clear the waveform", hasSignal())
+        val fit = pad.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        signal.performTouchInput { doubleClick() }
+        assertTrue(fit != pad.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertTrue(mic.state.value is MicrophoneState.Live)
+        composeRule.onNodeWithContentDescription("Show view controls").performClick()
+        stop.assertIsDisplayed()
+        signal.assertIsDisplayed()
+        stop.performTouchInput { click() }
+        signal.assertDoesNotExist()
+        composeRule.onNodeWithText("Double-tap to fit").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Hide view controls").performClick()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithContentDescription("Hide view pad").performScrollTo().performClick()
+        pad.assertDoesNotExist()
+        shortcut.assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
+        signal.assertIsDisplayed()
+        stop.assertIsDisplayed().performClick()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(3, mic.starts)
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Failure.PermissionDenied }
+        composeRule.onNodeWithText("Open app settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        signal.assertDoesNotExist()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(3, mic.starts)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    @Test
+    fun quickZoomCanBeAdjustedAndResetFromControlsWithoutAMicrophone() {
+        val changes = mutableListOf<Int>()
+        renderConsole(onQuickZoomPercentChange = { changes += it })
+        composeRule.onNodeWithText("Double-tap to zoom").assertDoesNotExist()
+        composeRule.onNodeWithTag("microphone-quick-action").assertDoesNotExist()
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        val slider = composeRule.onNodeWithTag("quick-zoom-slider").performScrollTo()
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(87f) }
+        composeRule.onNodeWithText("87%").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Reset zoom height to 78%").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(listOf(87, 78), changes) }
+        val toggle = composeRule.onNodeWithText("Show pan bar instructions")
+        toggle.performScrollTo().assertIsOff().performClick()
+        toggle.assertIsOn()
+    }
+
+    @Test
     fun scrollPadSensitivityCanBeChangedFromConsoleSettings() {
         val sensitivity = androidx.compose.runtime.mutableFloatStateOf(1f)
         val connectedSession = backend.session.value
@@ -2157,6 +2271,43 @@ class ConsoleScreenInstrumentedTest {
             .assertIsDisplayed()
             .assertHasClickAction()
             .performClick()
+    }
+
+    @Test
+    fun quickZoomMovesTheAttachedTextureAndFitsAgainWithoutSendingInput() {
+        val percent = mutableIntStateOf(78)
+        composeRule.setContent {
+            NanoKvmTheme {
+                RemoteViewport(
+                    input = backend,
+                    videoSurface = backend,
+                    remoteWidth = 1280,
+                    remoteHeight = 800,
+                    videoSurfaceGeneration = 0,
+                    pointerMode = PointerMode.Direct,
+                    fitRequest = 0,
+                    viewNavigationVisible = true,
+                    quickZoomPercent = percent.intValue,
+                    modifier = Modifier.requiredSize(360.dp, 720.dp),
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls >= 1 }
+        val bar = composeRule.onNodeWithTag("view-navigation-pad")
+        val fit = captureTextureTransform()
+        val inputCount = backend.remoteInputCallCount
+        bar.performTouchInput { doubleClick() }
+        val zoom = captureTextureTransform()
+        assertEquals(0.78f, zoom[Matrix.MSCALE_Y], 0.002f)
+        assertTrue(zoom[Matrix.MSCALE_X] > fit[Matrix.MSCALE_X])
+        composeRule.runOnIdle { percent.intValue = 100 }
+        val fullHeight = captureTextureTransform()
+        assertEquals(1f, fullHeight[Matrix.MSCALE_Y], 0.002f)
+        assertEquals(0f, fullHeight[Matrix.MTRANS_Y], 1f)
+        bar.performTouchInput { advanceEventTime(500); doubleClick() }
+        assertMatrixEquals("Double-tapping again must restore fit", fit, captureTextureTransform())
+        assertEquals(inputCount, backend.remoteInputCallCount)
+        assertEquals(1, backend.attachSurfaceCalls)
     }
 
     @Test
@@ -3158,6 +3309,9 @@ class ConsoleScreenInstrumentedTest {
         activity: ComponentActivity? = null,
         connectedSession: BackendSession = backend.session.value,
         virtualWindow: DpSize? = if (compactLandscape) DpSize(360.dp, 240.dp) else null,
+        features: ConsoleFeatureBundle = backend.features,
+        onQuickZoomPercentChange: (Int) -> Unit = {},
+        showPanBarInstructions: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
     ) {
         val console: @Composable () -> Unit = {
             ConsoleScreen(
@@ -3165,13 +3319,16 @@ class ConsoleScreenInstrumentedTest {
                 session = connectedSession,
                 input = backend,
                 videoSurface = backend,
-                features = backend.features,
+                features = features,
                 onDisconnect = { backend.disconnectCalls++ },
                 sessionDraftOwner = sessionDraftOwner,
                 clipboardGateway = clipboardGateway,
                 pendingSharedPaste = pendingSharedPaste,
                 onSharedPasteConsumed = onSharedPasteConsumed,
                 onScrollSensitivityChange = {},
+                onQuickZoomPercentChange = onQuickZoomPercentChange,
+                showPanBarInstructions = showPanBarInstructions.value,
+                onShowPanBarInstructionsChange = { showPanBarInstructions.value = it },
                 mjpegFrameDetectionEnabled = mjpegFrameDetectionEnabled,
                 onMjpegFrameDetectionEnabledChange = onMjpegFrameDetectionEnabledChange,
                 onPasswordChange = { _, _, password, _ -> password.fill('\u0000') },

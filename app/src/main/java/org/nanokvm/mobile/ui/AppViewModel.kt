@@ -25,8 +25,10 @@ import org.nanokvm.mobile.clipboard.ClipboardPayload
 import org.nanokvm.mobile.data.AppSettings
 import org.nanokvm.mobile.data.AppSettingsStore
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.data.DEFAULT_QUICK_ZOOM_PERCENT
 import org.nanokvm.mobile.data.DEFAULT_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.ThemeMode
+import org.nanokvm.mobile.data.normalizeQuickZoomPercent
 import org.nanokvm.mobile.data.normalizeScrollSensitivity
 import org.nanokvm.mobile.data.ProfileCatalogState
 import org.nanokvm.mobile.data.ProfilesRepository
@@ -114,6 +116,8 @@ data class AppUiState(
     val reconnectOnLaunch: Boolean = false,
     val savedPasswordProfileIds: Set<String> = emptySet(),
     val scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
+    val quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    val showPanBarInstructions: Boolean = false,
     val keyboardLayout: KeyboardLayout = KeyboardLayout.Us,
     val trackpadDefault: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -302,6 +306,14 @@ class AppViewModel internal constructor(
 
     fun setTrackpadDefault(enabled: Boolean) = persistConsoleDefault { setTrackpadDefault(enabled) }
 
+    fun setQuickZoomPercent(percent: Int) = persistConsoleDefault {
+        setQuickZoomPercent(normalizeQuickZoomPercent(percent))
+    }
+
+    fun setShowPanBarInstructions(enabled: Boolean) = persistConsoleDefault {
+        setShowPanBarInstructions(enabled)
+    }
+
     private fun persistConsoleDefault(write: suspend AppSettingsStore.() -> Unit) {
         viewModelScope.launch {
             try {
@@ -346,6 +358,8 @@ class AppViewModel internal constructor(
         mutableState.update {
             it.copy(
                 scrollSensitivity = settings.scrollSensitivity,
+                quickZoomPercent = settings.quickZoomPercent,
+                showPanBarInstructions = settings.showPanBarInstructions,
                 keyboardLayout = settings.keyboardLayout,
                 trackpadDefault = settings.trackpadDefault,
                 themeMode = settings.themeMode,

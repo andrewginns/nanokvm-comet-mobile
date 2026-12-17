@@ -9,6 +9,62 @@ import org.junit.Test
 
 class ViewportTransformTest {
     @Test
+    fun `quick zoom centers a 16 by 10 stream at 78 percent then fits after panning`() {
+        val fitted = ViewportTransform.fit(1920, 1200, FloatSize(1080f, 2200f))
+        val zoomed = fitted.toggleQuickZoom()
+        assertEquals(ViewportScaleMode.QuickZoom, zoomed.scaleMode)
+        assertEquals(1716f, zoomed.contentRect.height, 0.01f)
+        assertEquals(242f, zoomed.contentRect.top, 0.01f)
+        assertEquals(1.6f, zoomed.contentRect.width / zoomed.contentRect.height, 0.001f)
+        val centre = requireNotNull(zoomed.screenToRemote(FloatPoint(540f, 1100f)))
+        assertEquals(960f, centre.x, 0.01f)
+        assertEquals(600f, centre.y, 0.01f)
+        val panned = zoomed.panBy(FloatPoint(200f, 100f))
+        assertTrue(panned.quickZoomReturnsToFit)
+        assertEquals(fitted, panned.toggleQuickZoom())
+    }
+
+    @Test
+    fun `docked actions use letterbox space without cutting off the other edge`() {
+        val fitted = ViewportTransform.fit(1280, 800, FloatSize(1080f, 2200f))
+        val above = fitted.toggleQuickZoom(bottomInset = 380f)
+        assertEquals(1820f, above.contentRect.bottom, 0.01f)
+        assertEquals(1716f, above.contentRect.height, 0.01f)
+        assertEquals(380f, fitted.toggleQuickZoom(topInset = 380f).contentRect.top, 0.01f)
+        assertEquals(0f, fitted.toggleQuickZoom(bottomInset = 700f).contentRect.top, 0.01f)
+        val full = above.withViewportPreservingCenter(above.viewport, quickZoomPercent = 100)
+        assertEquals(0f, full.contentRect.top, 0.01f)
+        assertEquals(2200f, full.contentRect.bottom, 0.01f)
+        assertEquals(fitted, above.toggleQuickZoom(bottomInset = 380f))
+    }
+
+    @Test
+    fun `quick zoom resizes with available height and yields to manual zoom`() {
+        val portrait = FloatSize(1080f, 2200f)
+        val zoomed = ViewportTransform.fit(1920, 1200, portrait)
+            .copy(quickZoomPercent = 85).toggleQuickZoom()
+        val short = zoomed.withViewportPreservingCenter(FloatSize(1080f, 1400f))
+        assertEquals(1190f, short.contentRect.height, 0.01f)
+        val changed = short.withViewportPreservingCenter(short.viewport, quickZoomPercent = 70)
+        assertEquals(980f, changed.contentRect.height, 0.01f)
+        val manual = changed.zoomBy(1.25f, FloatPoint(540f, 700f))
+        assertEquals(ViewportScaleMode.Custom, manual.scaleMode)
+        assertEquals(manual.contentScale, manual.withViewportPreservingCenter(portrait).contentScale, 0f)
+        assertEquals(ViewportScaleMode.Fit, manual.toggleQuickZoom().scaleMode)
+    }
+
+    @Test
+    fun `quick zoom always magnifies fit even in landscape and honors zoom limits`() {
+        val wide = ViewportTransform.fit(1920, 1200, FloatSize(2200f, 1080f))
+        val zoomed = wide.toggleQuickZoom()
+        assertEquals(1.5f, zoomed.zoom, 0.001f)
+        assertEquals(wide, zoomed.toggleQuickZoom())
+        val tall = zoomed.withViewportPreservingCenter(FloatSize(600f, 9000f))
+        assertEquals(tall.maximumCustomScale, tall.contentScale, 0.001f)
+        assertEquals(ViewportScaleMode.Fit, tall.toggleQuickZoom().scaleMode)
+    }
+
+    @Test
     fun `fit preserves aspect ratio and centers letterbox`() {
         val transform = ViewportTransform.fit(
             remoteWidth = 1920,

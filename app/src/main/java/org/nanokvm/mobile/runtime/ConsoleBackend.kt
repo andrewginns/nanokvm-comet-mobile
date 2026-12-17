@@ -334,7 +334,7 @@ internal sealed interface MicrophoneState {
     /** A fresh identity prevents a delayed Android result from starting a different attempt. */
     class PermissionRequest : MicrophoneState
     data object Connecting : MicrophoneState
-    data object Live : MicrophoneState
+    class Live(val meter: MicrophoneMeter) : MicrophoneState
     enum class Failure : MicrophoneState {
         UsbDisabled, UsbApplying, UsbUnavailable, PermissionDenied, Capture, Connection, TimedOut,
     }

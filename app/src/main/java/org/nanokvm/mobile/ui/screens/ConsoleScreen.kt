@@ -151,6 +151,7 @@ import org.nanokvm.mobile.clipboard.browserTextAddress
 import org.nanokvm.mobile.clipboard.canUseBrowser
 import org.nanokvm.mobile.clipboard.typingIssue
 import org.nanokvm.mobile.data.HostProfile
+import org.nanokvm.mobile.data.DEFAULT_QUICK_ZOOM_PERCENT
 import org.nanokvm.mobile.data.DEFAULT_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.MAX_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.MIN_SCROLL_SENSITIVITY
@@ -303,6 +304,10 @@ internal fun ConsoleScreen(
     onTrackpadDefaultChange: (Boolean) -> Unit = {},
     scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
     onScrollSensitivityChange: (Float) -> Unit,
+    quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    onQuickZoomPercentChange: (Int) -> Unit = {},
+    showPanBarInstructions: Boolean = false,
+    onShowPanBarInstructionsChange: (Boolean) -> Unit = {},
     mjpegFrameDetectionEnabled: Boolean = false,
     onMjpegFrameDetectionEnabledChange: (Boolean) -> Unit,
     passwordChangeInProgress: Boolean = false,
@@ -915,6 +920,9 @@ internal fun ConsoleScreen(
             pointerCaptureController = pointerCaptureController,
             fitRequest = fitRequest,
             scrollSensitivity = scrollSensitivity,
+            quickZoomPercent = quickZoomPercent,
+            showPanBarInstructions = showPanBarInstructions,
+            microphone = microphone,
             keyboardVisible = typing,
             compactTyping = compactTyping,
             extraKeysExpanded = extraKeysExpanded,
@@ -991,6 +999,10 @@ internal fun ConsoleScreen(
                 keyboardVisible = keyboardVisible,
                 viewNavigationVisible = viewNavigationVisible,
                 scrollSensitivity = scrollSensitivity,
+                quickZoomPercent = quickZoomPercent,
+                onQuickZoomPercentChange = onQuickZoomPercentChange,
+                showPanBarInstructions = showPanBarInstructions,
+                onShowPanBarInstructionsChange = onShowPanBarInstructionsChange,
                 onClose = { controlsExpanded = false },
                 onKeyboard = toggleKeyboard,
                 onClipboard = {
@@ -1090,10 +1102,11 @@ internal fun ConsoleScreen(
                         ConsoleMainContent(consoleContentState) {
                             if (!dockTabletopTools) keyboardContent(consoleContentState)
                         }
-                        if (microphone?.active == true) {
-                            MicrophoneStatus(
+                        if (microphone?.active == true && !consoleContentState.viewNavigationVisible) {
+                            MicrophoneControl(
                                 microphone,
                                 Modifier.align(Alignment.TopEnd).padding(8.dp),
+                                expanded = !compactTyping,
                             )
                         }
                         if (pointerCaptureState != PointerCaptureState.Idle) {
@@ -1629,6 +1642,9 @@ private data class ConsoleContentState(
     val pointerCaptureController: PointerCaptureController,
     val fitRequest: Int,
     val scrollSensitivity: Float,
+    val quickZoomPercent: Int,
+    val showPanBarInstructions: Boolean,
+    val microphone: MicrophoneAction?,
     val keyboardVisible: Boolean,
     val compactTyping: Boolean,
     val extraKeysExpanded: Boolean,
@@ -1668,6 +1684,9 @@ private fun ConsoleMainContent(
         pointerCaptureController = state.pointerCaptureController,
         fitRequest = state.fitRequest,
         scrollSensitivity = state.scrollSensitivity,
+        quickZoomPercent = state.quickZoomPercent,
+        showPanBarInstructions = state.showPanBarInstructions,
+        microphone = state.microphone,
         keyboardVisible = state.keyboardVisible,
         compactTyping = state.compactTyping,
         extraKeysExpanded = state.extraKeysExpanded,
@@ -1697,6 +1716,9 @@ private fun ConsoleBody(
     pointerCaptureController: PointerCaptureController,
     fitRequest: Int,
     scrollSensitivity: Float,
+    quickZoomPercent: Int,
+    showPanBarInstructions: Boolean,
+    microphone: MicrophoneAction?,
     keyboardVisible: Boolean,
     compactTyping: Boolean,
     extraKeysExpanded: Boolean,
@@ -1728,24 +1750,36 @@ private fun ConsoleBody(
                 pointerCaptureController = pointerCaptureController,
                 fitRequest = fitRequest,
                 scrollSensitivity = scrollSensitivity,
+                quickZoomPercent = quickZoomPercent,
+                showPanBarInstructions = showPanBarInstructions,
                 viewNavigationVisible = viewNavigationVisible,
                 keyboardVisible = keyboardVisible,
                 viewportCommand = viewportCommand,
+                navigationSignal = microphone?.meter?.let { meter ->
+                    @Composable { MicrophoneWaveform(meter, Modifier.fillMaxWidth().height(52.dp)) }
+                },
+                expandedNavigationAction = {
+                    if (microphone != null) MicrophoneShortcut(microphone, showLabel = false)
+                },
                 navigationActions = {
                     if (quickActionsVisible) ConsoleQuickActions(
                         session = session,
+                        microphoneShortcut = microphone,
                         keyboardVisible = keyboardVisible,
                         showLabels = showQuickActionLabels,
                         onKeyboard = onKeyboard,
                         onClipboard = onClipboard,
                         onOpenControls = onOpenControls,
-                    )
+                    ) else if (microphone?.active == true) {
+                        MicrophoneShortcut(microphone, showLabel = false)
+                    }
                 },
                 modifier = Modifier.fillMaxSize(),
             )
             if (quickActionsVisible && !viewNavigationVisible && session.connection.isSessionUsable) {
                 ConsoleQuickActions(
                     session = session,
+                    microphoneShortcut = microphone?.takeUnless { it.active || compactTyping },
                     keyboardVisible = keyboardVisible,
                     showLabels = showQuickActionLabels,
                     onKeyboard = onKeyboard,
@@ -2029,6 +2063,7 @@ private fun TabletopQuickControls(
     ) {
         ConsoleQuickActions(
             session = state.session,
+            microphoneShortcut = state.microphone?.takeUnless { it.active },
             keyboardVisible = state.keyboardVisible,
             showLabels = state.showQuickActionLabels,
             onKeyboard = state.onKeyboard,
@@ -2058,6 +2093,7 @@ private fun ConsoleQuickActions(
     onClipboard: () -> Unit,
     onOpenControls: () -> Unit,
     modifier: Modifier = Modifier,
+    microphoneShortcut: MicrophoneAction? = null,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
     val keyboardActionDescription = stringResource(
@@ -2102,6 +2138,7 @@ private fun ConsoleQuickActions(
         .filter(String::isNotBlank)
         .joinToString(stringResource(R.string.console_status_separator))
     val actionItems: @Composable () -> Unit = {
+        if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabels)
         ConsoleQuickAction(
             icon = Icons.Default.Keyboard,
             visibleLabel = keyboardLabel.takeIf { showLabels },
@@ -2168,7 +2205,7 @@ private fun ConsoleQuickActions(
 }
 
 @Composable
-private fun ConsoleQuickAction(
+internal fun ConsoleQuickAction(
     icon: ImageVector,
     visibleLabel: String?,
     actionDescription: String,
@@ -2665,6 +2702,10 @@ private fun ConsoleControlContent(
     keyboardVisible: Boolean,
     viewNavigationVisible: Boolean,
     scrollSensitivity: Float,
+    quickZoomPercent: Int,
+    onQuickZoomPercentChange: (Int) -> Unit,
+    showPanBarInstructions: Boolean,
+    onShowPanBarInstructionsChange: (Boolean) -> Unit,
     onClose: () -> Unit,
     onKeyboard: () -> Unit,
     onClipboard: () -> Unit,
@@ -2799,6 +2840,11 @@ private fun ConsoleControlContent(
                 scrollSensitivity.formatZoom(),
             ),
             onScrollSettings,
+        )
+        PanBarSettings(
+            quickZoomPercent, onQuickZoomPercentChange,
+            showPanBarInstructions, onShowPanBarInstructionsChange,
+            Modifier.padding(horizontal = 12.dp),
         )
         SheetAction(
             Icons.Default.LinkOff,

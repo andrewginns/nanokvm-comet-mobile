@@ -9,6 +9,12 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.27 (37) and Comet Mobile 0.1.9 (11)
+
+- Double-tap or double-click the pan bar to zoom in. The picture uses 78% of the available height by default. Double-tap again to fit. Adjust **Double-tap zoom** in Settings or the console controls.
+- The pan bar starts with a quiet grip. Turn on **Show pan bar instructions** in Settings or the console controls for gesture tips.
+- In Comet, tap the mic beside the keyboard shortcut and confirm the destination. The waveform fills the pan area while you share. You can still drag, pinch and double-tap it. Tap the red stop button to end sharing. Hiding the bar keeps the waveform and stop button together in a floating control.
+
 ### Comet Mobile 0.1.8 (10) device test
 
 - Send your phone microphone to the computer through the Comet USB microphone. Start in **Controls → Send microphone**. Tap **Mic live · Stop** to end sharing.

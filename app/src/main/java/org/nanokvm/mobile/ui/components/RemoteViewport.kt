@@ -8,9 +8,14 @@ import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
+import android.view.ViewConfiguration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -21,6 +26,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -67,9 +73,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -77,14 +87,17 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import org.nanokvm.mobile.R
+import org.nanokvm.mobile.data.DEFAULT_QUICK_ZOOM_PERCENT
 import org.nanokvm.mobile.data.DEFAULT_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.normalizeScrollSensitivity
 import org.nanokvm.mobile.runtime.RemoteInputSink
@@ -136,9 +149,13 @@ fun RemoteViewport(
     keyboardVisible: Boolean = false,
     viewportCommand: ViewportCommand? = null,
     scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
+    quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    showPanBarInstructions: Boolean = false,
     pointerCaptureController: PointerCaptureController? = null,
     onZoomChanged: (Float) -> Unit = {},
     onViewportScaleChanged: (ViewportScaleMode, Float) -> Unit = { _, _ -> },
+    navigationSignal: (@Composable () -> Unit)? = null,
+    expandedNavigationAction: @Composable () -> Unit = {},
     navigationActions: @Composable () -> Unit = {},
 ) {
     val consoleColors = LocalConsoleColorScheme.current
@@ -157,7 +174,11 @@ fun RemoteViewport(
             ),
         )
     }
-    LaunchedEffect(remoteWidth, remoteHeight) {
+    LaunchedEffect(remoteWidth, remoteHeight, quickZoomPercent) {
+        val current = transformState.value
+        if (current.quickZoomPercent != quickZoomPercent) {
+            transformState.value = current.withViewportPreservingCenter(current.viewport, quickZoomPercent)
+        }
         onZoomChanged(transformState.value.zoom)
         onViewportScaleChanged(
             transformState.value.scaleMode,
@@ -165,6 +186,22 @@ fun RemoteViewport(
         )
     }
     val transform = transformState.value
+    // Save the destination, never a partially animated frame. The TextureView and both input paths
+    // consult the same interpolated transform while a double-tap zoom is in flight.
+    var zoomMotion by remember(remoteWidth, remoteHeight, inputGeneration) {
+        mutableStateOf<QuickZoomMotion?>(null)
+    }
+    zoomMotion?.let { motion ->
+        LaunchedEffect(motion, transform) {
+            if (motion.target == transform) motion.fraction.animateTo(1f, tween(180))
+            if (zoomMotion === motion) zoomMotion = null
+        }
+    }
+    fun displayedView(): ViewportTransform {
+        val current = transformState.value
+        val motion = zoomMotion
+        return if (motion != null && motion.target == current) motion.frame() else current
+    }
     var lastDirectAnchor by remember(remoteWidth, remoteHeight) {
         mutableStateOf<RemotePoint?>(null)
     }
@@ -218,7 +255,7 @@ fun RemoteViewport(
     }
 
     fun directTarget(offset: Offset): HidAbsolutePoint? {
-        val point = transformState.value.screenToRemote(FloatPoint(offset.x, offset.y)) ?: return null
+        val point = displayedView().screenToRemote(FloatPoint(offset.x, offset.y)) ?: return null
         lastDirectAnchor = point
         accessibilityPointer = point
         lastDirectAnchorAtMillis = SystemClock.elapsedRealtime()
@@ -264,42 +301,27 @@ fun RemoteViewport(
 
     fun panView(delta: FloatPoint) {
         keyboardFramingActive = false
-        transformState.value = transformState.value.panBy(delta)
+        transformState.value = displayedView().panBy(delta)
+    }
+
+    fun setView(next: ViewportTransform) {
+        keyboardFramingActive = false
+        transformState.value = next
+        onZoomChanged(next.zoom)
+        onViewportScaleChanged(next.scaleMode, next.contentScale)
     }
 
     fun zoomView(multiplier: Float) {
-        keyboardFramingActive = false
         val viewport = transformState.value.viewport
-        transformState.value = transformState.value.zoomBy(
+        setView(displayedView().zoomBy(
             multiplier = multiplier,
             focalPoint = FloatPoint(viewport.width / 2f, viewport.height / 2f),
-        )
-        onZoomChanged(transformState.value.zoom)
-        onViewportScaleChanged(
-            transformState.value.scaleMode,
-            transformState.value.contentScale,
-        )
+        ))
     }
 
-    fun fitView() {
-        keyboardFramingActive = false
-        transformState.value = transformState.value.fit()
-        onZoomChanged(transformState.value.zoom)
-        onViewportScaleChanged(
-            transformState.value.scaleMode,
-            transformState.value.contentScale,
-        )
-    }
+    fun fitView() = setView(transformState.value.fit())
 
-    fun actualSizeView() {
-        keyboardFramingActive = false
-        transformState.value = transformState.value.actualSize()
-        onZoomChanged(transformState.value.zoom)
-        onViewportScaleChanged(
-            transformState.value.scaleMode,
-            transformState.value.contentScale,
-        )
-    }
+    fun actualSizeView() = setView(transformState.value.actualSize())
 
     LaunchedEffect(viewportCommand) {
         val action = viewportCommand?.action ?: return@LaunchedEffect
@@ -382,6 +404,18 @@ fun RemoteViewport(
             .coerceAtMost((overlaySize.height - viewNavigationActionsSize.height).coerceAtLeast(0))
     }
 
+    fun toggleQuickZoom() {
+        // Only clear controls docked at an edge. A floating pad should never pull the frame around.
+        val controlsHeight = if (viewControlsVisible) viewNavigationControlsSize.height else viewNavigationActionsSize.height
+        val inset = (viewNavigationPanelSize.height + controlsHeight + 2 * viewNavigationGapPx).toFloat()
+        val next = transformState.value.toggleQuickZoom(
+            topInset = if (viewNavigationTopPx == 0) inset else 0f,
+            bottomInset = if (viewNavigationTopPx == viewNavigationTravelPx) inset else 0f,
+        )
+        zoomMotion = QuickZoomMotion(displayedView(), next)
+        setView(next)
+    }
+
     Box(
         modifier = modifier
             .background(consoleColors.canvas)
@@ -409,7 +443,6 @@ fun RemoteViewport(
                 },
         ) {
             if (localSize.width > 0 && localSize.height > 0) {
-                val rect = transform.contentRect
                 key(videoSurfaceGeneration) {
                     AndroidView(
                             factory = { context ->
@@ -423,7 +456,7 @@ fun RemoteViewport(
                         update = {
                             it.videoSurface = videoSurface
                             it.updateRemoteDimensions(remoteWidth, remoteHeight)
-                            it.updateContentTransform(rect, localSize)
+                            it.updateContentTransform(displayedView().contentRect, localSize)
                         },
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -475,7 +508,7 @@ fun RemoteViewport(
                             },
                             scrollSensitivity = normalizedScrollSensitivity,
                             mapAbsolutePosition = { position ->
-                                transformState.value.screenToRemote(
+                                displayedView().screenToRemote(
                                     FloatPoint(position.x, position.y),
                                 )?.toHidAbsolute(remoteWidth, remoteHeight)?.let { hid ->
                                     ExternalAbsolutePosition(hid.x, hid.y)
@@ -615,6 +648,10 @@ fun RemoteViewport(
                     scrollSensitivity = normalizedScrollSensitivity,
                     onPan = { delta -> panView(delta) },
                     onZoom = { multiplier -> zoomView(multiplier) },
+                    quickZoomReturnsToFit = transform.quickZoomReturnsToFit,
+                    onQuickZoom = { toggleQuickZoom() },
+                    showInstructions = showPanBarInstructions,
+                    signal = navigationSignal,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("view-navigation-panel")
@@ -651,6 +688,7 @@ fun RemoteViewport(
                     .zIndex(3f),
             ) {
                 ViewNavigationControls(
+                    extraAction = expandedNavigationAction,
                     onPan = { delta -> panView(delta) },
                     onZoom = { multiplier -> zoomView(multiplier) },
                     onFit = { fitView() },
@@ -682,6 +720,7 @@ private fun viewportTransformStateSaver(
             state.value.pan.y,
             state.value.viewport.width,
             state.value.viewport.height,
+            state.value.quickZoomPercent.toFloat(),
         )
     },
     restore = { values ->
@@ -704,6 +743,7 @@ private fun viewportTransformStateSaver(
                 customScale = values.getOrElse(1) { fitted.fitScale }
                     .takeIf { it.isFinite() && it > 0f }
                     ?: fitted.fitScale,
+                quickZoomPercent = values.getOrNull(6)?.toInt() ?: DEFAULT_QUICK_ZOOM_PERCENT,
                 pan = FloatPoint(
                     values.getOrElse(2) { 0f }.finiteOrZero(),
                     values.getOrElse(3) { 0f }.finiteOrZero(),
@@ -752,6 +792,10 @@ private fun ViewNavigationPad(
     scrollSensitivity: Float,
     onPan: (FloatPoint) -> Unit,
     onZoom: (Float) -> Unit,
+    quickZoomReturnsToFit: Boolean,
+    onQuickZoom: () -> Unit,
+    showInstructions: Boolean,
+    signal: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
@@ -763,10 +807,11 @@ private fun ViewNavigationPad(
     val movePadBottomLabel = stringResource(R.string.console_move_view_pad_bottom)
     val positionDescription = viewNavigationPositionDescription(positionFraction)
     val panZoomDescription = stringResource(R.string.console_pan_zoom_view)
+    val doubleTapSlop = ViewConfiguration.get(LocalContext.current).scaledDoubleTapSlop.toFloat()
     val zoomDescription = when (scaleMode) {
         ViewportScaleMode.Fit -> stringResource(R.string.console_view_scale_fit)
         ViewportScaleMode.ActualSize -> stringResource(R.string.console_view_scale_actual_size)
-        ViewportScaleMode.Custom -> stringResource(
+        ViewportScaleMode.QuickZoom, ViewportScaleMode.Custom -> stringResource(
             R.string.console_view_scale_custom,
             stringResource(R.string.console_multiplier_format, contentScale),
         )
@@ -783,6 +828,10 @@ private fun ViewNavigationPad(
     // this long-lived pointer handler mutating a detached transform.
     val currentOnPan by rememberReferentiallyUpdatedState(onPan)
     val currentOnZoom by rememberReferentiallyUpdatedState(onZoom)
+    val currentOnQuickZoom by rememberReferentiallyUpdatedState(onQuickZoom)
+    val quickZoomLabel = stringResource(
+        if (quickZoomReturnsToFit) R.string.console_fit_remote_view else R.string.console_quick_zoom_action,
+    )
     val currentPositionFraction by rememberUpdatedState(positionFraction)
     val currentOnMoveBy by rememberUpdatedState(onMoveBy)
     val currentOnMoveTo by rememberUpdatedState(onMoveTo)
@@ -872,8 +921,15 @@ private fun ViewNavigationPad(
                             .semantics {
                                 contentDescription = panZoomDescription
                                 stateDescription = zoomDescription
+                                onClick(quickZoomLabel) {
+                                    currentOnQuickZoom()
+                                    true
+                                }
                             }
-                            .pointerInput(remoteWidth, remoteHeight) {
+                            .pointerInput(inputGeneration, remoteWidth, remoteHeight, doubleTapSlop) {
+                                detectPanBarDoubleTap(doubleTapSlop) { currentOnQuickZoom() }
+                            }
+                            .pointerInput(inputGeneration, remoteWidth, remoteHeight) {
                                 detectTransformGestures { _, pan, zoomChange, _ ->
                                     if (zoomChange.isFinite() && zoomChange > 0f && zoomChange != 1f) {
                                         currentOnZoom(zoomChange)
@@ -885,11 +941,11 @@ private fun ViewNavigationPad(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            stringResource(R.string.console_pan_zoom_hint),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = consoleColors.onSurfaceMuted,
-                        )
+                        when {
+                            signal != null -> signal()
+                            showInstructions -> PanZoomHint(quickZoomReturnsToFit)
+                            else -> PanBarGrip(quickZoomReturnsToFit)
+                        }
                     }
                     IconButton(
                         onClick = onToggleControls,
@@ -909,6 +965,118 @@ private fun ViewNavigationPad(
                         modifier = Modifier
                             .width(REMOTE_SCROLL_PAD_WIDTH_DP.dp)
                             .fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private class QuickZoomMotion(private val start: ViewportTransform, val target: ViewportTransform) {
+    val fraction = Animatable(0f)
+
+    fun frame(): ViewportTransform {
+        val progress = fraction.value
+        if (progress >= 1f) return target
+        fun interpolate(a: Float, b: Float) = a + (b - a) * progress
+        return target.copy(
+            scaleMode = ViewportScaleMode.Custom,
+            customScale = interpolate(start.contentScale, target.contentScale),
+            pan = FloatPoint(interpolate(start.pan.x, target.pan.x), interpolate(start.pan.y, target.pan.y)),
+        )
+    }
+}
+
+private data class BarTap(val time: Long, val position: Offset, val type: PointerType)
+
+/** Observe the completed taps without consuming any movement that belongs to pan or pinch. */
+private suspend fun PointerInputScope.detectPanBarDoubleTap(
+    doubleTapSlop: Float,
+    onDoubleTap: () -> Unit,
+) {
+    var previous: BarTap? = null
+    awaitEachGesture {
+        val first = previous
+        previous = null
+        val down = awaitFirstDown()
+        while (true) {
+            // Any second finger, consumed movement, drag or long press breaks the pair.
+            val change = awaitPointerEvent(PointerEventPass.Final).changes.singleOrNull()
+                ?: return@awaitEachGesture
+            if (
+                change.isConsumed || change.id != down.id ||
+                (change.position - down.position).getDistance() > viewConfiguration.touchSlop ||
+                change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis
+            ) return@awaitEachGesture
+            if (change.pressed) continue
+            if (
+                first != null && first.type == down.type &&
+                down.uptimeMillis - first.time in
+                    viewConfiguration.doubleTapMinTimeMillis..viewConfiguration.doubleTapTimeoutMillis &&
+                (down.position - first.position).getDistance() <= doubleTapSlop
+            ) {
+                onDoubleTap()
+            } else {
+                previous = BarTap(change.uptimeMillis, change.position, change.type)
+            }
+            break
+        }
+    }
+}
+
+@Composable
+private fun PanBarGrip(returnsToFit: Boolean) {
+    val colors = LocalConsoleColorScheme.current
+    val progress by animateFloatAsState(
+        targetValue = if (returnsToFit) 1f else 0f,
+        animationSpec = tween(180),
+        label = "pan bar zoom",
+    )
+    Canvas(Modifier.width(72.dp).height(20.dp)) {
+        val color = lerp(colors.onSurfaceMuted, colors.active, progress)
+        val step = 6.dp.toPx()
+        val spacing = (step + 2.dp.toPx() * progress).coerceAtMost(size.width / 9f)
+        for (column in -4..4) {
+            for (row in -1..1) {
+                drawCircle(
+                    color = color,
+                    alpha = 0.65f + 0.25f * progress - 0.025f * column * column,
+                    radius = 1.25.dp.toPx(),
+                    center = center + Offset(column * spacing, row * step),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanZoomHint(returnsToFit: Boolean) {
+    val colors = LocalConsoleColorScheme.current
+    BoxWithConstraints(contentAlignment = Alignment.Center) {
+        val scale = LocalDensity.current.fontScale
+        val textWidth = maxWidth.value / scale
+        if (textWidth < 80 || scale > 1.6f) {
+            Icon(
+                if (returnsToFit) Icons.Default.ZoomOut else Icons.Default.ZoomIn,
+                contentDescription = null,
+                tint = colors.onSurfaceMuted,
+            )
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    stringResource(
+                        if (returnsToFit) R.string.console_double_tap_fit else R.string.console_double_tap_zoom,
+                    ),
+                    style = MaterialTheme.typography.labelLarge,
+                    textAlign = TextAlign.Center,
+                    color = colors.onSurface,
+                )
+                if (textWidth >= 138) {
+                    Text(
+                        stringResource(R.string.console_pan_zoom_hint),
+                        style = if (textWidth >= 164) MaterialTheme.typography.labelMedium
+                            else MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceMuted,
                     )
                 }
             }
@@ -1002,6 +1170,7 @@ internal fun RemoteScrollPad(
 @Suppress("DEPRECATION") // These arrows describe physical pan direction and must not mirror in RTL.
 @Composable
 private fun ViewNavigationControls(
+    extraAction: @Composable () -> Unit,
     onPan: (FloatPoint) -> Unit,
     onZoom: (Float) -> Unit,
     onFit: () -> Unit,
@@ -1043,6 +1212,7 @@ private fun ViewNavigationControls(
                 ) {
                     onPan(FloatPoint(-VIEW_PAN_STEP_PIXELS, 0f))
                 }
+                extraAction()
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 NavigationButton(
@@ -1306,7 +1476,7 @@ private const val SCROLL_STEP_DP = 28
 private const val REMOTE_SCROLL_STEP_DP = 20
 private const val SCROLL_AXIS_LOCK_FRACTION = 0.2f
 private const val SCROLL_AXIS_DOMINANCE_RATIO = 1.2f
-private const val REMOTE_SCROLL_PAD_WIDTH_DP = 64
+private const val REMOTE_SCROLL_PAD_WIDTH_DP = 56
 private const val VIEW_NAVIGATION_MAX_WIDTH_DP = 840
 private const val VIEW_PAN_STEP_PIXELS = 72f
 private const val VIEW_NAVIGATION_GAP_DP = 8

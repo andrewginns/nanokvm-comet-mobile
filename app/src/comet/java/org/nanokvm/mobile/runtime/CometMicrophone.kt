@@ -19,7 +19,7 @@ import org.nanokvm.protocol.CometUsbMicrophone
 internal interface CometMicStream {
     suspend fun checkUsb(): CometUsbMicrophone
     fun hasPermission(): Boolean
-    suspend fun send(onLive: () -> Unit)
+    suspend fun send(onLive: (MicrophoneMeter) -> Unit)
     /** Immediate mute even if a native operation has yet to unwind on the IO worker. */
     fun mute()
 }
@@ -93,9 +93,9 @@ internal class CometMicrophone(
             if (stream !== attempt) throw CancellationException()
             status.value = MicrophoneState.Connecting
         }
-        attempt.send {
+        attempt.send { meter ->
             synchronized(lock) {
-                if (stream === attempt) status.value = MicrophoneState.Live
+                if (stream === attempt) status.value = MicrophoneState.Live(meter)
             }
         }
         return Failure.Connection

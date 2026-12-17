@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.IOException
@@ -26,6 +27,12 @@ import org.nanokvm.mobile.runtime.KeyboardLayout
 const val DEFAULT_SCROLL_SENSITIVITY = 1f
 const val MIN_SCROLL_SENSITIVITY = 0.5f
 const val MAX_SCROLL_SENSITIVITY = 3f
+const val DEFAULT_QUICK_ZOOM_PERCENT = 78
+const val MIN_QUICK_ZOOM_PERCENT = 50
+const val MAX_QUICK_ZOOM_PERCENT = 100
+
+fun normalizeQuickZoomPercent(value: Int): Int =
+    value.coerceIn(MIN_QUICK_ZOOM_PERCENT, MAX_QUICK_ZOOM_PERCENT)
 
 enum class ThemeMode(val persistedValue: String) {
     SYSTEM("system"),
@@ -42,6 +49,8 @@ enum class ThemeMode(val persistedValue: String) {
 
 data class AppSettings(
     val scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
+    val quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    val showPanBarInstructions: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useDynamicColor: Boolean = true,
     val keyboardLayout: KeyboardLayout = KeyboardLayout.Us,
@@ -53,6 +62,8 @@ data class AppSettings(
 interface AppSettingsStore {
     val settings: Flow<AppSettings>
     suspend fun setScrollSensitivity(sensitivity: Float)
+    suspend fun setQuickZoomPercent(percent: Int)
+    suspend fun setShowPanBarInstructions(enabled: Boolean)
     suspend fun setThemeMode(themeMode: ThemeMode)
     suspend fun setUseDynamicColor(enabled: Boolean)
     suspend fun setKeyboardLayout(layout: KeyboardLayout)
@@ -70,6 +81,8 @@ class AppSettingsRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : AppSettingsStore {
     private val scrollSensitivityKey = floatPreferencesKey("scroll_sensitivity")
+    private val quickZoomKey = intPreferencesKey("quick_zoom_height_percent")
+    private val panBarInstructionsKey = booleanPreferencesKey("show_pan_bar_instructions")
     private val themeModeKey = stringPreferencesKey("theme_mode")
     private val useDynamicColorKey = booleanPreferencesKey("use_dynamic_color")
     private val keyboardLayoutKey = stringPreferencesKey("keyboard_layout")
@@ -81,6 +94,8 @@ class AppSettingsRepository(
         .map { preferences ->
             AppSettings(
                 scrollSensitivity = normalizeScrollSensitivity(preferences[scrollSensitivityKey]),
+                quickZoomPercent = normalizeQuickZoomPercent(preferences[quickZoomKey] ?: DEFAULT_QUICK_ZOOM_PERCENT),
+                showPanBarInstructions = preferences[panBarInstructionsKey] ?: false,
                 themeMode = ThemeMode.fromPersistedValue(preferences[themeModeKey]),
                 useDynamicColor = preferences[useDynamicColorKey] ?: true,
                 keyboardLayout = KeyboardLayout.entries.firstOrNull {
@@ -96,6 +111,16 @@ class AppSettingsRepository(
         context.appSettingsDataStore.edit { preferences ->
             preferences[scrollSensitivityKey] = normalizeScrollSensitivity(sensitivity)
         }
+        Unit
+    }
+
+    override suspend fun setQuickZoomPercent(percent: Int) = withContext(ioDispatcher) {
+        context.appSettingsDataStore.edit { it[quickZoomKey] = normalizeQuickZoomPercent(percent) }
+        Unit
+    }
+
+    override suspend fun setShowPanBarInstructions(enabled: Boolean) = withContext(ioDispatcher) {
+        context.appSettingsDataStore.edit { it[panBarInstructionsKey] = enabled }
         Unit
     }
 

@@ -47,6 +47,18 @@ Saving a password is optional in both apps and requires Android biometrics or th
 
 To reconnect to your last successful connection when you open either app, enable **Reconnect on launch** in Settings on the connections screen.
 
+### Zoom and pan
+
+Double-tap or double-click the dotted area of the pan bar to zoom in. Repeat to fit the whole picture. Drag there to pan, or pinch to set your own zoom. The arrows at the right edge scroll the remote computer.
+
+The default zoom targets 78% of the available height. If the fitted picture already fills that much space, the gesture zooms in to 1.5× the fitted size. In **Settings** or the console controls, adjust **Double-tap zoom** from 50% to 100% or turn on **Show pan bar instructions**.
+
+### Share your microphone with Comet
+
+Tap the mic beside the keyboard shortcut, check the destination and choose **Start sharing**. You can also use **Controls → Send microphone**. Select **Comet Microphone** on the computer connected to the Comet. The pan bar shows the phone’s input level while sharing. Drag, pinch and double-tap still work over the waveform.
+
+Tap the red stop button to end sharing. Leaving the app or disconnecting also stops the mic. Sharing stays off when you reconnect.
+
 ### When the keyboard can’t type a character
 
 The clipboard editor checks the entire draft against the selected US or UK keyboard. You can edit the first unsupported character at the position shown. For a copied file reference, keeping just the path may be enough.

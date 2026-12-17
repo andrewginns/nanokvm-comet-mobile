@@ -12,11 +12,11 @@ Profiles, pins and encrypted passwords are excluded from Android backup. Removin
 
 ## Optional microphone sharing
 
-**Controls → Send microphone** asks you to confirm the destination. The app checks the Comet USB microphone setting and requests Android microphone permission only when needed. It leaves the USB layout unchanged. A permission grant alone never starts sharing.
+Tap the mic beside the keyboard shortcut or choose **Controls → Send microphone** to confirm the destination. The app checks the Comet USB microphone setting and requests Android microphone permission only when needed. It leaves the USB layout unchanged. A permission grant alone never starts sharing.
 
 Comet Mobile negotiates an encrypted, send-only WebRTC audio connection using the same approved HTTPS origin as the console. WebRTC exchanges network addresses with the appliance to establish a direct connection. The app configures no external STUN or TURN servers. It saves no audio and requests no sound from the computer. Applications using the computer’s Comet microphone input may record or forward the audio.
 
-Tap the microphone indicator to stop. Sharing ends when the app enters the background, the session disconnects or the audio connection fails. Reconnecting leaves the microphone off.
+The pan bar shows a waveform computed locally from outgoing microphone levels. The app keeps these levels in memory only while sharing. Tap the red stop button to end sharing. If you hide the pan bar, the waveform and stop button stay together above the picture. Sharing ends when the app enters the background, the session disconnects or the audio connection fails. Reconnecting leaves the microphone off.
 
 ## Console and shared text
 

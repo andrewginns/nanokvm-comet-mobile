@@ -3,6 +3,7 @@ package org.nanokvm.mobile.runtime
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioFormat
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -50,6 +51,7 @@ internal class CometMicPeer(
 
     private val events = Channel<Event>(96)
     private val captureLock = Any()
+    private val meter = MicrophoneMeter()
     private var stopped = false
     private var audio: JavaAudioDeviceModule? = null
     private var factory: PeerConnectionFactory? = null
@@ -72,7 +74,7 @@ internal class CometMicPeer(
         }
     }
 
-    override suspend fun send(onLive: () -> Unit) {
+    override suspend fun send(onLive: (MicrophoneMeter) -> Unit) {
         currentCoroutineContext().ensureActive()
         val socket = client.openMicrophoneSocket(signalling)
         try {
@@ -110,7 +112,7 @@ internal class CometMicPeer(
                 }
             }
             currentCoroutineContext().ensureActive()
-            onLive()
+            onLive(meter)
             while (true) {
                 val event = events.receive()
                 currentCoroutineContext().ensureActive()
@@ -136,6 +138,11 @@ internal class CometMicPeer(
         NanoKvmWebRtcRuntime.initializeNative(context)
         val device = JavaAudioDeviceModule.builder(context)
             .setSampleRate(48_000)
+            .setAudioFormat(AudioFormat.ENCODING_PCM_16BIT)
+            .setAudioBufferCallback { buffer, format, _, _, bytes, captureTimeNs ->
+                if (format == AudioFormat.ENCODING_PCM_16BIT) meter.acceptPcm16(buffer, bytes)
+                captureTimeNs
+            }
             .setUseStereoInput(false)
             .setUseHardwareAcousticEchoCanceler(false)
             .setUseHardwareNoiseSuppressor(false)

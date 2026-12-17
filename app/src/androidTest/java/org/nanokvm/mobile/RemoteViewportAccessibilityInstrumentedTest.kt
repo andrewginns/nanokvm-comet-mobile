@@ -12,12 +12,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
@@ -95,6 +98,106 @@ class RemoteViewportAccessibilityInstrumentedTest {
         performCustomAction("view-navigation-move-handle", R.string.console_move_view_pad_up)
         val steppedUpBounds = viewNavigationPanelBounds()
         assertTrue("Move-up must raise the view pad", steppedUpBounds.top < returnedBottomBounds.top)
+    }
+
+    @Test
+    fun panBarDoubleTapAndDoubleClickToggleHeightPresetWithoutSendingInput() {
+        val restoration = StateRestorationTester(composeRule)
+        val percent = mutableIntStateOf(78)
+        var mode = ViewportScaleMode.Fit
+        var scale = 0f
+        restoration.setContent {
+            NanoKvmTheme {
+                RemoteViewport(
+                    input = input,
+                    videoSurface = videoSurface,
+                    remoteWidth = 1920,
+                    remoteHeight = 1200,
+                    videoSurfaceGeneration = 1L,
+                    pointerMode = PointerMode.Direct,
+                    fitRequest = 0,
+                    viewNavigationVisible = true,
+                    quickZoomPercent = percent.intValue,
+                    modifier = Modifier.requiredSize(320.dp, 340.dp),
+                    onViewportScaleChanged = { nextMode, nextScale -> mode = nextMode; scale = nextScale },
+                )
+            }
+        }
+        val pad = composeRule.onNodeWithTag("view-navigation-pad")
+        val height = composeRule.onNodeWithTag("remote-preview").fetchSemanticsNode().boundsInRoot.height
+        val fit = scale
+        pad.performTouchInput { click() }
+        composeRule.runOnIdle { assertEquals(fit, scale, 0f) }
+        composeRule.mainClock.advanceTimeBy(500)
+        pad.performTouchInput { advanceEventTime(500); doubleClick() }
+        composeRule.runOnIdle {
+            assertEquals(ViewportScaleMode.QuickZoom, mode)
+            assertEquals(height * 0.78f, scale * 1200, 1f)
+            percent.intValue = 90
+        }
+        composeRule.runOnIdle { assertEquals(height * 0.9f, scale * 1200, 1f) }
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.runOnIdle {
+            assertEquals(ViewportScaleMode.QuickZoom, mode)
+            assertEquals(height * 0.9f, scale * 1200, 1f)
+        }
+        pad.performMouseInput { doubleClick() }
+        composeRule.runOnIdle {
+            assertEquals(ViewportScaleMode.Fit, mode)
+            assertEquals(fit, scale, 0.001f)
+        }
+        // Screen readers activate the equivalent labelled action without a raw two-tap gesture.
+        pad.performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.runOnIdle {
+            assertEquals(ViewportScaleMode.QuickZoom, mode)
+            assertTrue(input.absoluteMoves.isEmpty())
+            assertTrue(input.relativeMoves.isEmpty())
+            assertTrue(input.mouseButtonEvents.isEmpty())
+            assertTrue(input.horizontalScrollSteps.isEmpty())
+            assertTrue(input.verticalScrollSteps.isEmpty())
+        }
+    }
+
+    @Test
+    fun tapsAtOppositeEndsAndTwoFingerContactsDoNotToggleQuickZoom() {
+        var mode = ViewportScaleMode.Fit
+        composeRule.setContent {
+            NanoKvmTheme {
+                RemoteViewport(
+                    input = input,
+                    videoSurface = videoSurface,
+                    remoteWidth = 1280,
+                    remoteHeight = 800,
+                    videoSurfaceGeneration = 1L,
+                    pointerMode = PointerMode.Direct,
+                    fitRequest = 0,
+                    viewNavigationVisible = true,
+                    modifier = Modifier.requiredSize(360.dp, 400.dp),
+                    onViewportScaleChanged = { next, _ -> mode = next },
+                )
+            }
+        }
+        val bar = composeRule.onNodeWithTag("view-navigation-pad")
+        bar.performTouchInput {
+            click(Offset(width * 0.12f, center.y))
+            advanceEventTime(100)
+            click(Offset(width * 0.88f, center.y))
+        }
+        composeRule.runOnIdle { assertEquals(ViewportScaleMode.Fit, mode) }
+        bar.performTouchInput {
+            advanceEventTime(600)
+            down(0, center)
+            down(1, Offset(width * 0.75f, center.y))
+            up(1)
+            up(0)
+            advanceEventTime(120)
+            click(center)
+        }
+        composeRule.runOnIdle {
+            assertEquals(ViewportScaleMode.Fit, mode)
+            assertTrue(input.mouseButtonEvents.isEmpty())
+            assertTrue(input.absoluteMoves.isEmpty())
+        }
     }
 
     @Test

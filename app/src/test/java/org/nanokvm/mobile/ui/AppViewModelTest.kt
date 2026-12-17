@@ -110,6 +110,29 @@ class AppViewModelTest {
     }
 
     @Test
+    fun quickZoomIsCollectedAndSavedWithinTheSliderRange() = runTest(dispatcher) {
+        val settings = FakeAppSettingsStore(AppSettings(quickZoomPercent = 85))
+        val viewModel = viewModel(
+            FakeProfilesRepository(ProfileCatalogState.Ready(emptyList())),
+            FakeSavedCredentials(),
+            FakeConsoleBackend(),
+            appSettings = settings,
+        )
+        advanceUntilIdle()
+        assertEquals(85, viewModel.state.value.quickZoomPercent)
+        assertFalse(viewModel.state.value.showPanBarInstructions)
+        viewModel.setShowPanBarInstructions(true)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.showPanBarInstructions)
+        for ((input, expected) in listOf(0 to 50, 120 to 100, 78 to 78)) {
+            viewModel.setQuickZoomPercent(input)
+            advanceUntilIdle()
+            assertEquals(expected, viewModel.state.value.quickZoomPercent)
+            assertTrue(viewModel.state.value.showPanBarInstructions)
+        }
+    }
+
+    @Test
     fun appearanceIsCollectedAndPersistedThroughAppSettings() = runTest(dispatcher) {
         val settings = FakeAppSettingsStore(
             AppSettings(themeMode = ThemeMode.LIGHT, useDynamicColor = false),
@@ -1484,6 +1507,16 @@ private class FakeAppSettingsStore(
         writeFailure?.let { throw it }
         savedSensitivities += sensitivity
         mutableSettings.value = mutableSettings.value.copy(scrollSensitivity = sensitivity)
+    }
+
+    override suspend fun setQuickZoomPercent(percent: Int) {
+        writeFailure?.let { throw it }
+        mutableSettings.value = mutableSettings.value.copy(quickZoomPercent = percent)
+    }
+
+    override suspend fun setShowPanBarInstructions(enabled: Boolean) {
+        writeFailure?.let { throw it }
+        mutableSettings.value = mutableSettings.value.copy(showPanBarInstructions = enabled)
     }
 
     override suspend fun setThemeMode(themeMode: ThemeMode) {

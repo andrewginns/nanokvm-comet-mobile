@@ -390,6 +390,15 @@
     <string name="console_move_view_pad_bottom">Move view pad to bottom</string>
     <string name="console_pan_zoom_view">Pan and zoom remote view</string>
     <string name="console_pan_zoom_hint">Drag to pan · pinch to zoom</string>
+    <string name="console_pan_bar_instructions">Show pan bar instructions</string>
+    <string name="console_pan_bar_instructions_description">Show tips for panning and zooming.</string>
+    <string name="console_double_tap_zoom">Double-tap to zoom</string>
+    <string name="console_double_tap_fit">Double-tap to fit</string>
+    <string name="console_quick_zoom">Double-tap zoom</string>
+    <string name="console_quick_zoom_description">Double-tap the pan bar to zoom to this height. Double-tap again to fit.</string>
+    <string name="console_quick_zoom_percent">%1$d%%</string>
+    <string name="console_quick_zoom_action">Zoom to preset</string>
+    <string name="console_quick_zoom_reset">Reset zoom height to %1$d%%</string>
     <string name="console_show_view_controls">Show view controls</string>
     <string name="console_hide_view_controls">Hide view controls</string>
     <string name="console_scroll_remote">Scroll remote computer</string>

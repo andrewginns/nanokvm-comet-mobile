@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.nanokvm.mobile.R
+import org.nanokvm.mobile.data.DEFAULT_QUICK_ZOOM_PERCENT
 import org.nanokvm.mobile.data.HostProfile
 import org.nanokvm.mobile.data.ProfileInputIssue
 import org.nanokvm.mobile.data.ProfileInputPolicy
@@ -128,6 +129,10 @@ fun ProfilesScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onUseDynamicColorChange: (Boolean) -> Unit,
     profileActionsEnabled: Boolean = true,
+    quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    onQuickZoomPercentChange: (Int) -> Unit = {},
+    showPanBarInstructions: Boolean = false,
+    onShowPanBarInstructionsChange: (Boolean) -> Unit = {},
 ) {
     var showAbout by remember { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
@@ -262,6 +267,10 @@ fun ProfilesScreen(
             reconnectOnLaunch = reconnectOnLaunch,
             canChangeReconnect = profileCatalogResolved && profileStorageIssue == null,
             onReconnectOnLaunchChange = onReconnectOnLaunchChange,
+            quickZoomPercent = quickZoomPercent,
+            onQuickZoomPercentChange = onQuickZoomPercentChange,
+            showPanBarInstructions = showPanBarInstructions,
+            onShowPanBarInstructionsChange = onShowPanBarInstructionsChange,
             themeMode = themeMode,
             useDynamicColor = useDynamicColor,
             dynamicColorAvailable = dynamicColorAvailable,
@@ -347,6 +356,10 @@ private fun AppSettingsDialog(
     reconnectOnLaunch: Boolean,
     canChangeReconnect: Boolean,
     onReconnectOnLaunchChange: (Boolean) -> Unit,
+    quickZoomPercent: Int,
+    onQuickZoomPercentChange: (Int) -> Unit,
+    showPanBarInstructions: Boolean,
+    onShowPanBarInstructionsChange: (Boolean) -> Unit,
     themeMode: ThemeMode,
     useDynamicColor: Boolean,
     dynamicColorAvailable: Boolean,
@@ -368,6 +381,11 @@ private fun AppSettingsDialog(
                     checked = reconnectOnLaunch,
                     enabled = canChangeReconnect,
                     onCheckedChange = onReconnectOnLaunchChange,
+                )
+                HorizontalDivider()
+                PanBarSettings(
+                    quickZoomPercent, onQuickZoomPercentChange,
+                    showPanBarInstructions, onShowPanBarInstructionsChange,
                 )
                 HorizontalDivider()
                 Text(
@@ -417,7 +435,7 @@ private fun AppSettingsDialog(
 }
 
 @Composable
-private fun SettingsSwitch(
+internal fun SettingsSwitch(
     title: String,
     description: String,
     checked: Boolean,
