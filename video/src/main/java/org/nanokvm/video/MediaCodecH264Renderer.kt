@@ -3,6 +3,7 @@ package org.nanokvm.video
 import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -17,6 +18,7 @@ data class H264DecoderConfig(
     val expectedWidth: Int = 1920,
     val expectedHeight: Int = 1080,
     val maxInputSizeBytes: Int = NanoKvmH264FrameParser.DEFAULT_MAX_ACCESS_UNIT_BYTES,
+    val softwareFallback: Boolean = false,
 ) {
     init {
         require(expectedWidth > 0 && expectedHeight > 0) { "Expected video size must be positive" }
@@ -178,7 +180,9 @@ class MediaCodecH264Renderer(
             ).apply {
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, config.maxInputSizeBytes)
             }
-            val name = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(format)
+            val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            val preferred = codecs.findDecoderForFormat(format)
+            val name = (if (config.softwareFallback) softwareAlternative(codecs, format, preferred) else preferred)
                 ?: error("No AVC decoder supports ${config.expectedWidth}x${config.expectedHeight}")
             val created = MediaCodec.createByCodecName(name)
             run.codec = created
@@ -197,6 +201,16 @@ class MediaCodecH264Renderer(
             runCatching { releaseCodec(run) }.onFailure(error::addSuppressed)
             failRun(run, error)
         }
+    }
+
+    /** Look up a different supported decoder on the codec thread, never the UI thread. */
+    private fun softwareAlternative(codecs: MediaCodecList, format: MediaFormat, preferred: String?): String? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        return codecs.codecInfos.firstOrNull { info ->
+            !info.isEncoder && !info.isAlias && info.isSoftwareOnly && info.name != preferred &&
+                info.supportedTypes.any { it.equals(MIME_TYPE, ignoreCase = true) } &&
+                info.getCapabilitiesForType(MIME_TYPE).isFormatSupported(format)
+        }?.name
     }
 
     private fun drainInputs(run: DecoderRun) {

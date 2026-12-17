@@ -1,6 +1,7 @@
 package org.nanokvm.mobile.runtime
 
 import android.content.Context
+import android.os.Build
 import android.view.Surface
 import java.io.IOException
 import java.net.ProtocolException
@@ -38,11 +39,13 @@ import org.nanokvm.protocol.CometHid
 import org.nanokvm.protocol.CometHttpFailure
 import org.nanokvm.protocol.NanoKvmEndpoint
 import org.nanokvm.video.CometMedia
+import org.nanokvm.video.DecoderInputTooSmallException
 import org.nanokvm.video.H264DecoderConfig
 import org.nanokvm.video.H264FrameDropReason
 import org.nanokvm.video.H264RendererListener
 import org.nanokvm.video.H264RendererStatus
 import org.nanokvm.video.MediaCodecH264Renderer
+import org.nanokvm.video.NanoKvmVideoFailureReason
 
 /** Owns one foreground console and its optional, independently negotiated microphone. */
 internal class CometConsoleBackend(context: Context) : ConsoleBackend {
@@ -78,16 +81,15 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
     private var sourceOnline: Boolean? = null
     private var negotiated = false
     private var surface: Surface? = null
+    private var softwareFallback = false
     private val renderer = MediaCodecH264Renderer(object : H264RendererListener {
         override fun onVideoSizeChanged(width: Int, height: Int) {
             if (width > 0 && height > 0) state.update { it.copy(remoteWidth = width, remoteHeight = height) }
         }
         override fun onStatusChanged(status: H264RendererStatus) {
-            if (status is H264RendererStatus.Error) synchronized(lock) {
-                if (media != null) lost(generation, ProtocolException("Video decoder failed"))
-            }
+            if (status is H264RendererStatus.Error) decoderFailed(status.cause)
         }
-    })
+    }, callbackExecutor = { task -> synchronized(lock) { task.run() } })
 
     override suspend fun preflightTrust(profile: HostProfile): TrustPreflightOutcome {
         val endpoint = try { NanoKvmEndpoint.parse(profile.baseUrl) } catch (_: IllegalArgumentException) {
@@ -156,6 +158,7 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
         negotiationTicks = 0
         mediaPongsMissed = 0
         negotiated = false
+        softwareFallback = false
         hdmiSignal = null
         sourceOnline = null
         state.value = BackendSession(
@@ -397,10 +400,37 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
         withContext(Dispatchers.IO) { renderer.stopAndAwaitRelease().get() }
     }
 
+    // Renderer callbacks validate their generation under the same lock as socket and surface changes.
+    private fun decoderFailed(cause: Throwable) {
+        if (media == null || surface?.isValid != true) return
+        if (!softwareFallback && Build.VERSION.SDK_INT >= 29 &&
+            cause is Exception && cause !is DecoderInputTooSmallException
+        ) {
+            // Retry locally once per connection. Keep the transport and request a fresh keyframe.
+            softwareFallback = true
+            startDecoder()
+            return
+        }
+        retire(forget = false, graceful = false)
+        state.update {
+            it.copy(
+                connection = ConnectionState.Failed,
+                status = ConsoleMessage.VideoFailed(VideoTransportDescriptor.DirectH264, NanoKvmVideoFailureReason.Decoder),
+            )
+        }
+    }
+
     private fun startDecoder() {
         val output = surface ?: return
         if (!output.isValid || media == null) return
-        renderer.start(output, H264DecoderConfig(state.value.remoteWidth, state.value.remoteHeight))
+        renderer.start(
+            output,
+            H264DecoderConfig(
+                state.value.remoteWidth,
+                state.value.remoteHeight,
+                softwareFallback = softwareFallback,
+            ),
+        )
         media?.send(KEYFRAME)
     }
 
