@@ -7,8 +7,6 @@
     <string name="mic_dont_show_again">Don’t show again for this Comet</string>
     <string name="mic_confirm_setting">Confirm before sharing microphone</string>
     <string name="mic_confirm_description">Applies to this Comet. Android may still ask for mic access.</string>
-    <string name="mic_backspace">Backspace</string>
-    <string name="mic_enter">Enter</string>
     <string name="mic_start">Start sharing</string>
     <string name="mic_stop">Stop microphone</string>
     <string name="mic_cancel">Cancel microphone setup</string>

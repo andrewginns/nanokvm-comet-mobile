@@ -44,6 +44,8 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.WindowSize
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
@@ -577,6 +579,7 @@ class ConsoleScreenInstrumentedTest {
             flow.value = flow.value.copy(connection = ConnectionState.Reconnecting, status = null)
         }
         extra.assertDoesNotExist()
+        composeRule.onNodeWithTag("console-shortcut-keys").assertDoesNotExist()
         composeRule.onNodeWithTag("keyboard-accessory").assertDoesNotExist()
         composeRule.onNodeWithTag("remote-input-layer").assertDoesNotExist()
         composeRule.onNodeWithTag("stop-reconnect-action").performScrollTo().assertIsDisplayed()
@@ -609,9 +612,12 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithText("Ctrl").assertIsDisplayed()
         composeRule.onNodeWithText("Alt").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("More keys").assertIsDisplayed()
+        for (key in listOf("Tab", "Backspace", "Enter")) {
+            composeRule.onNodeWithContentDescription(key).assertIsDisplayed()
+            assertFalse("Pinned keys should not be duplicated in the accessory", key in accessoryLabels)
+        }
         val shortcutIds = listOf(
-            R.string.console_key_escape, R.string.console_key_tab, R.string.console_key_enter,
-            R.string.console_key_backspace, R.string.console_key_delete, R.string.console_key_control,
+            R.string.console_key_escape, R.string.console_key_delete, R.string.console_key_control,
             R.string.console_key_alt, R.string.console_key_shift, R.string.console_key_super,
             R.string.console_key_arrow_left, R.string.console_key_arrow_up,
             R.string.console_key_arrow_down, R.string.console_key_arrow_right,
@@ -1278,7 +1284,91 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
-    fun microphoneKeysStayOffDuringClipboardTransfers() {
+    fun permanentShortcutsSendOneKeyPairEachWithoutAMicrophoneOrKeyboard() {
+        renderConsole(virtualWindow = DpSize(320.dp, 640.dp))
+        val keys = listOf(RemoteKey.Tab, RemoteKey.Backspace, RemoteKey.Enter)
+        val panel = composeRule.onNodeWithTag("view-navigation-panel").fetchSemanticsNode().boundsInRoot
+        val tools = composeRule.onNodeWithTag("console-quick-actions").fetchSemanticsNode().boundsInRoot
+        val targets = keys.map { key ->
+            val button = composeRule.onNodeWithContentDescription(key.name)
+                .assertIsDisplayed().assertIsEnabled().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            val bounds = button.fetchSemanticsNode().boundsInRoot
+            assertRectsDoNotOverlap(bounds, panel, "The shortcut must not intercept a pan")
+            assertRectsDoNotOverlap(bounds, tools, "The shortcut must not overlap a utility")
+            button.performTouchInput { click() }
+            bounds
+        }
+        targets.zipWithNext().forEach { (left, right) ->
+            assertRectsDoNotOverlap(left, right, "Adjacent remote keys must have separate hit targets")
+            assertEquals(left.top, right.top, 1f)
+        }
+        assertEquals(keys.flatMap { listOf(it to true, it to false) }, backend.keyEvents)
+        composeRule.onNodeWithTag("keyboard-accessory").assertDoesNotExist()
+        composeRule.onNodeWithTag("microphone-quick-action").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Show view controls").performClick()
+        composeRule.onNodeWithTag("console-key-tab").assertIsDisplayed().performTouchInput { click() }
+        assertEquals(listOf(RemoteKey.Tab to true, RemoteKey.Tab to false), backend.keyEvents.takeLast(2))
+        assertEquals(8, backend.keyEvents.size)
+        assertEquals(0, backend.remoteInputCallCount)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    @Test
+    fun wideShortcutsLeaveThePreviewCentreClearAndHoldTheirPositionWhileSharing() {
+        val mic = TestMicrophone()
+        renderConsole(
+            virtualWindow = DpSize(800.dp, 360.dp),
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+        )
+        val preview = composeRule.onNodeWithTag("remote-preview").fetchSemanticsNode().boundsInRoot
+        val keys = composeRule.onNodeWithTag("console-shortcut-keys")
+        val tools = composeRule.onNodeWithTag("console-quick-actions")
+        val keyBounds = keys.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val toolBounds = tools.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(keyBounds.right < preview.left + preview.width * 0.35f)
+        assertTrue(toolBounds.left > preview.left + preview.width * 0.65f)
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
+        assertEquals(keyBounds, keys.fetchSemanticsNode().boundsInRoot)
+        assertEquals(toolBounds, tools.fetchSemanticsNode().boundsInRoot)
+        composeRule.onNodeWithTag("microphone-stop").assertIsDisplayed().performClick()
+        assertEquals(keyBounds, keys.fetchSemanticsNode().boundsInRoot)
+        assertTrue(backend.keyEvents.isEmpty())
+    }
+
+    @Test
+    fun narrowCometKeepsThreeKeysAndMicOnOneRowWithClipboardInControls() {
+        val mic = TestMicrophone()
+        renderConsole(
+            virtualWindow = DpSize(320.dp, 640.dp),
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+        )
+        val buttons = listOf("console-key-tab", "console-key-backspace", "console-key-enter",
+            "microphone-quick-action", "console-keyboard-action", "console-controls-action")
+        val rects = buttons.map {
+            composeRule.onNodeWithTag(it).assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        }
+        rects.zipWithNext().forEach { (a, b) ->
+            assertEquals(a.top, b.top, 1f)
+            assertRectsDoNotOverlap(a, b, "Each action needs its own full touch target")
+        }
+        composeRule.onNodeWithTag("console-key-tab").performTouchInput { click() }
+        assertEquals(listOf(RemoteKey.Tab to true, RemoteKey.Tab to false), backend.keyEvents)
+        assertEquals(0, mic.starts)
+        composeRule.onNodeWithContentDescription("Show view controls").performClick()
+        val expanded = composeRule.onNodeWithTag("view-navigation-controls").fetchSemanticsNode().boundsInRoot
+        val panel = composeRule.onNodeWithTag("view-navigation-panel").fetchSemanticsNode().boundsInRoot
+        assertTrue("Two rows of controls fit above the pad", expanded.height <= rects.first().height * 2.25f)
+        assertRectsDoNotOverlap(panel, expanded, "The waveform must stay interactive")
+        buttons.take(4).forEach { composeRule.onNodeWithTag(it).assertIsDisplayed().assertWidthIsAtLeast(48.dp) }
+        composeRule.onNodeWithContentDescription("Hide view controls").performClick()
+        composeRule.onNodeWithTag("console-controls-action").performTouchInput { click() }
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.console_type_phone_clipboard))
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun shortcutsStayOffDuringClipboardTransfers() {
         val mic = TestMicrophone()
         mic.state.value = MicrophoneState.Live(MicrophoneMeter())
         renderConsole(
@@ -1287,8 +1377,9 @@ class ConsoleScreenInstrumentedTest {
                 pasteProgress = RemotePasteProgress(operationToken = 1, sentKeystrokes = 2, totalKeystrokes = 8),
             ),
         )
-        composeRule.onNodeWithTag("microphone-enter").assertIsNotEnabled().performTouchInput { click() }
-        composeRule.onNodeWithTag("microphone-backspace").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithTag("console-key-tab").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithTag("console-key-enter").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithTag("console-key-backspace").assertIsNotEnabled().performTouchInput { click() }
         composeRule.onNodeWithTag("microphone-stop").assertIsEnabled().performClick()
         assertTrue(backend.keyEvents.isEmpty())
         assertEquals(MicrophoneState.Off, mic.state.value)
@@ -1303,12 +1394,13 @@ class ConsoleScreenInstrumentedTest {
         )
         val editor = composeRule.runOnIdle { composeRule.activity.currentFocus }
         val stop = composeRule.onNodeWithTag("microphone-stop")
-        val backspace = composeRule.onNodeWithTag("microphone-backspace")
-        val enter = composeRule.onNodeWithTag("microphone-enter")
+        val backspace = composeRule.onNodeWithTag("console-key-backspace")
+        val enter = composeRule.onNodeWithTag("console-key-enter")
         val shortcuts = composeRule.onNodeWithTag("console-quick-actions")
         val extra = composeRule.onNodeWithTag("console-extra-keys")
         composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
-        for (button in listOf(stop, backspace, enter)) {
+        val tab = composeRule.onNodeWithTag("console-key-tab")
+        for (button in listOf(stop, tab, backspace, enter)) {
             val bounds = button.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             for (other in listOf(shortcuts, extra)) {
                 assertRectsDoNotOverlap(bounds, other.assertIsDisplayed().fetchSemanticsNode().boundsInRoot,
@@ -1321,13 +1413,54 @@ class ConsoleScreenInstrumentedTest {
         val accessory = composeRule.onNodeWithTag("keyboard-accessory").assertIsDisplayed()
         assertRectsDoNotOverlap(backspace.fetchSemanticsNode().boundsInRoot,
             accessory.fetchSemanticsNode().boundsInRoot, "The shared row must leave room for extra keys")
+        tab.performTouchInput { click() }
         backspace.performClick()
         enter.performClick()
-        assertEquals(listOf(RemoteKey.Backspace to true, RemoteKey.Backspace to false,
-            RemoteKey.Enter to true, RemoteKey.Enter to false), backend.keyEvents)
+        assertEquals(
+            listOf(
+                RemoteKey.Tab to true, RemoteKey.Tab to false,
+                RemoteKey.Backspace to true, RemoteKey.Backspace to false,
+                RemoteKey.Enter to true, RemoteKey.Enter to false,
+            ),
+            backend.keyEvents,
+        )
         stop.performClick()
-        enter.assertDoesNotExist()
+        tab.assertIsDisplayed()
+        backspace.assertIsDisplayed()
+        enter.assertIsDisplayed()
         composeRule.runOnIdle { assertSame(editor, composeRule.activity.currentFocus) }
+    }
+
+    @Test
+    fun tabUsesOneShotControlAndClearsItForTheNextShortcut() {
+        renderConsole()
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.activity.currentFocus?.onCheckIsTextEditor() == true }
+        composeRule.onNodeWithText("Ctrl").performClick()
+        composeRule.onNodeWithTag("console-key-tab").performTouchInput { click() }
+        composeRule.onNodeWithTag("console-key-enter").performTouchInput { click() }
+        assertEquals(
+            listOf(
+                RemoteKey.Control to true, RemoteKey.Tab to true, RemoteKey.Tab to false,
+                RemoteKey.Control to false, RemoteKey.Enter to true, RemoteKey.Enter to false,
+            ),
+            backend.keyEvents,
+        )
+        composeRule.onNodeWithContentDescription("Hide keyboard").assertIsDisplayed()
+    }
+
+    @Test
+    fun shortcutPressCannotCrossAnInputRelease() {
+        val session = renderCompactTyping()
+        val key = composeRule.onNodeWithTag("console-key-tab").assertIsDisplayed()
+        key.performTouchInput { down(center) }
+        composeRule.runOnIdle {
+            session.value = session.value.copy(inputReleaseGeneration = session.value.inputReleaseGeneration + 1)
+        }
+        key.performTouchInput { up() }
+        assertTrue(backend.keyEvents.isEmpty())
+        key.performTouchInput { click() }
+        assertEquals(listOf(RemoteKey.Tab to true, RemoteKey.Tab to false), backend.keyEvents)
     }
 
     @Test
@@ -1341,7 +1474,7 @@ class ConsoleScreenInstrumentedTest {
             val ime = checkNotNull(composeRule.activity.currentFocus?.onCreateInputConnection(EditorInfo()))
             assertTrue(ime.setComposingText("draft", 1))
         }
-        composeRule.onNodeWithTag("microphone-enter").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("console-key-enter").assertIsDisplayed().performClick()
         composeRule.waitUntil(timeoutMillis = 2_000) { backend.committedText.isNotEmpty() }
         assertEquals(listOf("draft" to KeyboardLayout.Us), backend.committedText)
         assertEquals(listOf(RemoteKey.Enter to true, RemoteKey.Enter to false), backend.keyEvents)
@@ -1360,10 +1493,13 @@ class ConsoleScreenInstrumentedTest {
         val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
         val stop = composeRule.onNodeWithTag("microphone-stop")
         val signal = composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true)
-        val enter = composeRule.onNodeWithTag("microphone-enter")
-        val backspace = composeRule.onNodeWithTag("microphone-backspace")
-        enter.assertDoesNotExist()
-        backspace.assertDoesNotExist()
+        val enter = composeRule.onNodeWithTag("console-key-enter")
+        val backspace = composeRule.onNodeWithTag("console-key-backspace")
+        val tab = composeRule.onNodeWithTag("console-key-tab")
+        val keys = listOf(tab, backspace, enter)
+        fun keyPositions() = keys.map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        val initialKeys = keyPositions()
+        val initialMic = shortcut.fetchSemanticsNode().boundsInRoot
         val pad = composeRule.onNodeWithTag("view-navigation-pad")
         val startBounds = pad.fetchSemanticsNode().boundsInRoot
         val tips = composeRule.onNodeWithText("Double-tap to zoom")
@@ -1373,8 +1509,8 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("microphone-confirm").performClick()
         stop.assertIsDisplayed()
         signal.assertDoesNotExist()
-        enter.assertDoesNotExist()
-        backspace.assertDoesNotExist()
+        assertEquals(initialKeys, keyPositions())
+        assertEquals(initialMic, stop.fetchSemanticsNode().boundsInRoot)
         stop.performClick()
         assertEquals(MicrophoneState.Off, mic.state.value)
 
@@ -1383,6 +1519,8 @@ class ConsoleScreenInstrumentedTest {
         val meter = MicrophoneMeter()
         composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(meter) }
         signal.assertIsDisplayed()
+        assertEquals(initialKeys, keyPositions())
+        assertEquals(initialMic, stop.fetchSemanticsNode().boundsInRoot)
         assertEquals(startBounds, pad.fetchSemanticsNode().boundsInRoot)
         val waveBounds = signal.fetchSemanticsNode().boundsInRoot
         val panel = composeRule.onNodeWithTag("view-navigation-panel").fetchSemanticsNode().boundsInRoot
@@ -1425,8 +1563,7 @@ class ConsoleScreenInstrumentedTest {
         assertEquals(6, backend.keyEvents.size)
         signal.assertIsDisplayed()
         stop.performTouchInput { click() }
-        enter.assertDoesNotExist()
-        backspace.assertDoesNotExist()
+        keyPositions()
         signal.assertDoesNotExist()
         composeRule.onNodeWithText("Double-tap to fit").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Hide view controls").performClick()
@@ -1434,10 +1571,12 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("console-controls-action").performClick()
         composeRule.onNodeWithContentDescription("Hide view pad").performScrollTo().performClick()
         pad.assertDoesNotExist()
+        val hiddenPadKeys = keyPositions()
         shortcut.assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("microphone-confirm").performClick()
         composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
         signal.assertIsDisplayed()
+        assertEquals(hiddenPadKeys, keyPositions())
         enter.assertIsDisplayed()
         backspace.assertIsDisplayed().performTouchInput { click() }
         assertEquals(8, backend.keyEvents.size)
@@ -2918,6 +3057,10 @@ class ConsoleScreenInstrumentedTest {
         assertEquals(0, backend.detachSurfaceCalls)
         composeRule.onNodeWithContentDescription("Close controls").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Open console controls").assertIsDisplayed()
+        composeRule.onNodeWithTag("console-key-tab").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("console-key-backspace").assertIsDisplayed()
+        composeRule.onNodeWithTag("console-key-enter").assertIsDisplayed()
+        assertEquals(listOf(RemoteKey.Tab to true, RemoteKey.Tab to false), backend.keyEvents)
         assertEquals(1, backend.attachSurfaceCalls)
     }
 

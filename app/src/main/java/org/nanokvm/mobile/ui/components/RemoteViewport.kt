@@ -14,6 +14,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -25,10 +26,12 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,8 +39,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
@@ -74,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -671,7 +678,7 @@ fun RemoteViewport(
             ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
+                        .align(Alignment.TopCenter)
                         .onSizeChanged { viewNavigationActionsSize = it }
                         .testTag("view-navigation-actions"),
                 ) {
@@ -695,7 +702,7 @@ fun RemoteViewport(
                     onFit = { fitView() },
                     onActualSize = { actualSizeView() },
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(Alignment.TopCenter)
                         .onSizeChanged { viewNavigationControlsSize = it },
                 )
             }
@@ -855,19 +862,17 @@ private fun ViewNavigationPad(
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("view-navigation-content"),
-                color = consoleColors.controlSurface,
+                color = Color.Transparent,
                 contentColor = consoleColors.onSurface,
                 tonalElevation = 0.dp,
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 6.dp)
-                        .height(68.dp)
-                        .background(
-                            color = consoleColors.controlSurfaceElevated,
-                            shape = MaterialTheme.shapes.medium,
-                        ),
+                        .padding(vertical = 4.dp)
+                        .height(56.dp)
+                        .background(consoleColors.controlSurfaceElevated, CircleShape)
+                        .border(1.dp, consoleColors.outline, CircleShape),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
@@ -917,7 +922,7 @@ private fun ViewNavigationPad(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(68.dp)
+                            .fillMaxHeight()
                             .testTag("view-navigation-pad")
                             .semantics {
                                 contentDescription = panZoomDescription
@@ -1072,7 +1077,7 @@ private fun PanZoomHint(returnsToFit: Boolean) {
                     textAlign = TextAlign.Center,
                     color = colors.onSurface,
                 )
-                if (textWidth >= 138) {
+                if (textWidth >= 138 && scale <= 1.45f) {
                     Text(
                         stringResource(R.string.console_pan_zoom_hint),
                         style = if (textWidth >= 164) MaterialTheme.typography.labelMedium
@@ -1152,7 +1157,7 @@ internal fun RemoteScrollPad(
                     onDragCancel = ::finishGesture,
                 )
             },
-        shape = MaterialTheme.shapes.small,
+        shape = CircleShape,
         color = consoleColors.controlSurface,
         contentColor = consoleColors.active,
         border = BorderStroke(1.dp, consoleColors.outline),
@@ -1181,14 +1186,20 @@ private fun ViewNavigationControls(
     val consoleColors = LocalConsoleColorScheme.current
     Surface(
         modifier = modifier.testTag("view-navigation-controls"),
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(26.dp),
+        border = BorderStroke(1.dp, consoleColors.outline),
         color = consoleColors.controlSurfaceElevated,
         contentColor = consoleColors.onSurface,
         tonalElevation = 0.dp,
         shadowElevation = 6.dp,
     ) {
-        Column(Modifier.padding(4.dp)) {
-            FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            // Two balanced rows at phone width. Zoom and pan are local controls.
+            // Keep the remote keys together in the row closest to the gesture pad.
+            FlowRow(
+                horizontalArrangement = Arrangement.Center,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
                 NavigationButton(
                     stringResource(R.string.console_pan_view_left),
                     Icons.Default.KeyboardArrowLeft,
@@ -1213,13 +1224,20 @@ private fun ViewNavigationControls(
                 ) {
                     onPan(FloatPoint(-VIEW_PAN_STEP_PIXELS, 0f))
                 }
-                extraAction()
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
                 NavigationButton(
                     stringResource(R.string.console_zoom_out),
                     Icons.Default.ZoomOut,
                 ) { onZoom(0.8f) }
+                NavigationButton(
+                    stringResource(R.string.console_zoom_in),
+                    Icons.Default.ZoomIn,
+                ) { onZoom(1.25f) }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.Center,
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                extraAction()
                 ViewportModeButton(
                     label = stringResource(R.string.console_fit_remote_view),
                     visibleLabel = stringResource(R.string.console_view_fit_label),
@@ -1232,10 +1250,6 @@ private fun ViewNavigationControls(
                     testTag = "viewport-actual-size",
                     onClick = onActualSize,
                 )
-                NavigationButton(
-                    stringResource(R.string.console_zoom_in),
-                    Icons.Default.ZoomIn,
-                ) { onZoom(1.25f) }
             }
         }
     }
@@ -1255,12 +1269,13 @@ private fun ViewportModeButton(
             contentColor = consoleColors.active,
             disabledContentColor = consoleColors.onSurfaceMuted,
         ),
+        contentPadding = PaddingValues(0.dp),
         modifier = Modifier
-            .height(48.dp)
+            .size(52.dp, 48.dp)
             .testTag(testTag)
             .semantics { contentDescription = label },
     ) {
-        Text(visibleLabel)
+        Text(visibleLabel, maxLines = 1)
     }
 }
 
@@ -1480,7 +1495,7 @@ private const val SCROLL_AXIS_DOMINANCE_RATIO = 1.2f
 private const val REMOTE_SCROLL_PAD_WIDTH_DP = 56
 private const val VIEW_NAVIGATION_MAX_WIDTH_DP = 840
 private const val VIEW_PAN_STEP_PIXELS = 72f
-private const val VIEW_NAVIGATION_GAP_DP = 8
+private const val VIEW_NAVIGATION_GAP_DP = 4
 private const val VIEW_NAVIGATION_ACCESSIBILITY_STEP = 0.25f
 private const val ACCESSIBILITY_POINTER_STEP = 24
 private const val INPUT_ANCHOR_MAX_AGE_MILLIS = 15_000L

@@ -25,8 +25,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Backspace
-import androidx.compose.material.icons.automirrored.filled.KeyboardReturn
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
@@ -36,12 +34,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,7 +70,6 @@ import org.nanokvm.mobile.runtime.MicrophoneControls
 import org.nanokvm.mobile.runtime.MicrophoneMeter
 import org.nanokvm.mobile.runtime.MicrophoneState
 import org.nanokvm.mobile.runtime.MicrophoneState.Failure
-import org.nanokvm.mobile.runtime.RemoteKey
 import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
 
 internal class MicrophoneAction(
@@ -86,8 +81,6 @@ internal class MicrophoneAction(
     val onClick: () -> Unit,
     val skipConfirmation: Boolean,
     val onSkipConfirmationChange: (Boolean) -> Unit,
-    val keysEnabled: Boolean,
-    val onKey: (RemoteKey) -> Unit,
 ) {
     val icon: ImageVector get() = if (active) Icons.Default.MicOff else Icons.Default.Mic
 }
@@ -101,8 +94,6 @@ internal fun microphoneAction(
     connected: Boolean,
     skipConfirmation: Boolean,
     onSkipConfirmationChange: (Boolean) -> Unit,
-    pasteInProgress: Boolean,
-    onKey: (RemoteKey) -> Unit,
     closePanel: () -> Unit,
 ): MicrophoneAction {
     val current by controls.state.collectAsStateWithLifecycle()
@@ -230,11 +221,6 @@ internal fun microphoneAction(
         },
         skipConfirmation = skipConfirmation,
         onSkipConfirmationChange = onSkipConfirmationChange,
-        keysEnabled = connected && !pasteInProgress,
-        onKey = { key ->
-            // A completed tap belongs to this exact live sender, even during a quick restart.
-            if (meter != null && controls.state.value === state && connected && !pasteInProgress) onKey(key)
-        },
     )
 }
 
@@ -255,7 +241,7 @@ internal fun MicrophoneShortcut(action: MicrophoneAction, showLabel: Boolean) {
     MicrophoneControl(action, expanded = showLabel, floating = false)
 }
 
-/** Keep the keys out of the pan gesture area and the Stop hit target. */
+/** Floating fallback keeps Stop and the level available while the shortcut bar is hidden. */
 @Composable
 internal fun MicrophoneControl(
     action: MicrophoneAction,
@@ -263,65 +249,20 @@ internal fun MicrophoneControl(
     expanded: Boolean,
     floating: Boolean = true,
 ) {
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (action.meter != null) MicrophoneKeys(action)
-        MicrophoneStop(action, expanded, floating)
-    }
-}
-
-@Composable
-private fun MicrophoneKeys(action: MicrophoneAction) {
-    val colors = LocalConsoleColorScheme.current
-    Surface(
-        shape = CircleShape,
-        color = colors.controlSurfaceElevated,
-        border = BorderStroke(1.dp, colors.outline),
-        shadowElevation = 4.dp,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = { action.onKey(RemoteKey.Backspace) },
-                enabled = action.keysEnabled,
-                modifier = Modifier.size(48.dp).testTag("microphone-backspace"),
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.Backspace,
-                    stringResource(R.string.mic_backspace),
-                    tint = if (action.keysEnabled) colors.onSurface else colors.onSurfaceMuted,
-                )
-            }
-            VerticalDivider(Modifier.height(20.dp), color = colors.outline)
-            IconButton(
-                onClick = { action.onKey(RemoteKey.Enter) },
-                enabled = action.keysEnabled,
-                modifier = Modifier.size(48.dp).testTag("microphone-enter"),
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.KeyboardReturn,
-                    stringResource(R.string.mic_enter),
-                    tint = if (action.keysEnabled) colors.active else colors.onSurfaceMuted,
-                )
-            }
-        }
-    }
-}
-
-/** Floating fallback keeps the level and stop action available when the pad is hidden. */
-@Composable
-private fun MicrophoneStop(action: MicrophoneAction, expanded: Boolean, floating: Boolean) {
     val colors = LocalConsoleColorScheme.current
     val meter = action.meter
     val accent = if (meter != null) colors.critical else colors.warning
     val status = stringResource(R.string.mic_status_target, action.status, action.destination)
-    val compact = !floating && !expanded
+    val compact = !floating
+    val buttonSize = when {
+        floating -> Modifier.heightIn(min = 48.dp)
+        expanded -> Modifier.size(84.dp, 56.dp)
+        else -> Modifier.size(48.dp)
+    }
     Surface(
         onClick = action.onClick,
-        modifier = Modifier
-            .then(if (compact) Modifier.size(48.dp) else Modifier.heightIn(min = 48.dp))
+        modifier = modifier
+            .then(buttonSize)
             .testTag("microphone-stop")
             .semantics {
                 role = Role.Button
@@ -342,7 +283,7 @@ private fun MicrophoneStop(action: MicrophoneAction, expanded: Boolean, floating
             if (floating && meter != null) {
                 MicrophoneWaveform(meter, Modifier.width(84.dp).height(32.dp))
             }
-            if (expanded) {
+            if (expanded && floating) {
                 Column(Modifier.weight(1f, fill = false).widthIn(max = 144.dp).clearAndSetSemantics {}) {
                     Text(action.status, style = MaterialTheme.typography.labelLarge, maxLines = 2)
                     Text(
@@ -351,15 +292,25 @@ private fun MicrophoneStop(action: MicrophoneAction, expanded: Boolean, floating
                     )
                 }
             }
-            Box(contentAlignment = Alignment.Center) {
-                if (meter == null) {
-                    CircularProgressIndicator(Modifier.size(30.dp), color = accent, strokeWidth = 2.dp)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (meter == null) {
+                        CircularProgressIndicator(Modifier.size(26.dp), color = accent, strokeWidth = 2.dp)
+                    }
+                    Icon(
+                        if (meter != null) Icons.Default.Stop else Icons.Default.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(if (meter != null) 28.dp else 18.dp),
+                    )
                 }
-                Icon(
-                    if (meter != null) Icons.Default.Stop else Icons.Default.Close,
-                    contentDescription = null,
-                    modifier = Modifier.size(if (meter != null) 28.dp else 18.dp),
-                )
+                if (expanded && compact) {
+                    Text(
+                        stringResource(if (meter == null) R.string.console_cancel else R.string.console_quick_stop),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
             }
         }
     }

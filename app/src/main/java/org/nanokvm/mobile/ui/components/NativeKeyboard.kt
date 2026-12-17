@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -181,15 +182,22 @@ fun ConsoleKeyboard(
         )
     }.joinToString("+")
     if (compact && !expanded) {
-        if (iconOnlyExtraKeys && recoveryText == null && activeModifiers.isEmpty()) {
+        if (iconOnlyExtraKeys) {
+            val indicator = if (recoveryText != null) recoveryTitle else activeModifiers
             IconButton(
                 onClick = onToggleExtraKeys,
-                modifier = Modifier.size(48.dp).testTag("console-extra-keys"),
+                modifier = Modifier.size(48.dp).testTag("console-extra-keys").semantics {
+                    if (indicator.isNotEmpty()) stateDescription = indicator
+                },
             ) {
                 Surface(
                     shape = CircleShape,
                     color = consoleColors.controlSurfaceElevated,
-                    contentColor = consoleColors.onSurface,
+                    contentColor = when {
+                        recoveryText != null -> consoleColors.warning
+                        indicator.isNotEmpty() -> consoleColors.active
+                        else -> consoleColors.onSurface
+                    },
                 ) {
                     Icon(
                         Icons.Default.KeyboardArrowUp,
@@ -203,6 +211,7 @@ fun ConsoleKeyboard(
         AssistChip(
             onClick = onToggleExtraKeys,
             modifier = Modifier.testTag("console-extra-keys").heightIn(min = 48.dp).widthIn(max = 160.dp),
+            shape = CircleShape,
             label = {
                 Text(
                     when {
@@ -297,8 +306,6 @@ fun ConsoleKeyboard(
                             modifier = Modifier.heightIn(min = 48.dp),
                             colors = consoleFilterChipColors(),
                         )
-                        KeyChip(stringResource(R.string.console_key_tab)) { sendKey(RemoteKey.Tab) }
-                        KeyChip(stringResource(R.string.console_key_enter)) { sendKey(RemoteKey.Enter) }
                         KeyChip(stringResource(R.string.console_key_arrow_left)) {
                             sendKey(RemoteKey.ArrowLeft)
                         }
@@ -322,9 +329,6 @@ fun ConsoleKeyboard(
                             latch.mode(RemoteKey.Super),
                         ) {
                             cycleModifier(RemoteKey.Super)
-                        }
-                        KeyChip(stringResource(R.string.console_key_backspace)) {
-                            sendKey(RemoteKey.Backspace)
                         }
                         KeyChip(stringResource(R.string.console_key_delete)) {
                             sendKey(RemoteKey.Delete)

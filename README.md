@@ -53,13 +53,19 @@ Double-tap or double-click the dotted area of the pan bar to zoom in. Repeat to 
 
 The default zoom targets 78% of the available height. If the fitted picture already fills that much space, the gesture zooms in to 1.5× the fitted size. In **Settings** or the console controls, adjust **Double-tap zoom** from 50% to 100% or turn on **Show pan bar instructions**.
 
+### Send a key without opening the keyboard
+
+The teal group sends **Tab**, **Backspace** and **Enter** directly to the connected computer. The keys stay in place when you start or stop the mic and remain available if you hide the pan bar. They pause while the app types clipboard text.
+
+Use the adjacent group to open the keyboard, paste or change settings. On narrow screens, open **Controls → Type phone clipboard** to paste.
+
 ### Share your microphone with Comet
 
 Tap the mic beside the keyboard shortcut or choose **Controls → Send microphone**. Check the destination and tap **Start sharing**. Select **Comet Microphone** as the input on the connected computer.
 
 Check **Don’t show again for this Comet** before starting to skip the confirmation next time. To bring it back, turn on **Controls → Confirm before sharing microphone**. Android may still ask for microphone permission.
 
-While sharing, use **Backspace** and **Enter** beside Stop to edit or submit text on the remote computer without opening the phone keyboard. The pan bar shows the phone’s input level. Drag, pinch and double-tap still work over the waveform.
+The pan bar shows the phone’s input level. Drag, pinch and double-tap still work over the waveform.
 
 Tap the red stop button to end sharing. Leaving the app or disconnecting also stops the mic. Sharing stays off when you reconnect.
 

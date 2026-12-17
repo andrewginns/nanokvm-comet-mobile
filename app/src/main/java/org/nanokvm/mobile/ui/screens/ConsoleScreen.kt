@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -478,8 +480,6 @@ internal fun ConsoleScreen(
             connected = session.connection.isSessionUsable,
             skipConfirmation = skipMicrophoneConfirmation,
             onSkipConfirmationChange = onSkipMicrophoneConfirmationChange,
-            pasteInProgress = session.pasteProgress != null,
-            onKey = keyboardContextBoundary::sendToolbarKey,
         ) {
             controlsExpanded = false
         }
@@ -937,8 +937,7 @@ internal fun ConsoleScreen(
             microphone = microphone,
             keyboardVisible = typing,
             compactTyping = compactTyping,
-            iconOnlyExtraKeys = compactTyping && microphone?.meter != null &&
-                (availableWidth < 416.dp || density.fontScale > 1.2f),
+            iconOnlyExtraKeys = compactTyping && (availableWidth < 528.dp || density.fontScale > 1.2f),
             extraKeysExpanded = extraKeysExpanded,
             onToggleExtraKeys = { extraKeysExpanded = !extraKeysExpanded },
             keyboardLayout = keyboardLayout,
@@ -946,7 +945,6 @@ internal fun ConsoleScreen(
                 !(controlsExpanded && controlsBelowVideo),
             quickActionsVisible = !controlsExpanded && !dockTabletopTools && !extraKeysExpanded,
             showQuickActionLabels = !compactWidth &&
-                (microphone?.meter == null || availableWidth >= 720.dp) &&
                 availableHeight.value >= COMPACT_PORTRAIT_MIN_HEIGHT_DP &&
                 LocalDensity.current.fontScale < LARGE_TEXT_LAYOUT_FONT_SCALE,
             viewportCommand = viewportCommand,
@@ -1117,7 +1115,9 @@ internal fun ConsoleScreen(
                         ConsoleMainContent(consoleContentState) {
                             if (!dockTabletopTools) keyboardContent(consoleContentState)
                         }
-                        if (microphone?.active == true && !compactTyping && !consoleContentState.viewNavigationVisible) {
+                        if (microphone?.active == true && !compactTyping && controlsExpanded &&
+                            !consoleContentState.viewNavigationVisible
+                        ) {
                             MicrophoneControl(
                                 microphone,
                                 Modifier.align(Alignment.TopEnd).padding(8.dp),
@@ -1708,10 +1708,9 @@ private fun ConsoleMainContent(
         extraKeysExpanded = state.extraKeysExpanded,
         viewNavigationVisible = state.viewNavigationVisible,
         quickActionsVisible = state.quickActionsVisible,
-        showQuickActionLabels = state.showQuickActionLabels,
+        shortcutBar = { ConsoleShortcutBar(state) },
+        shortcutKeys = { ConsoleShortcutKeys(state.session, state.keyboardContextBoundary) },
         viewportCommand = state.viewportCommand,
-        onKeyboard = state.onKeyboard,
-        onClipboard = state.onClipboard,
         onOpenControls = state.onOpenControls,
         onRetryConnection = state.onRetryConnection,
         onStopReconnect = state.onStopReconnect,
@@ -1740,10 +1739,9 @@ private fun ConsoleBody(
     extraKeysExpanded: Boolean,
     viewNavigationVisible: Boolean,
     quickActionsVisible: Boolean,
-    showQuickActionLabels: Boolean,
+    shortcutBar: @Composable () -> Unit,
+    shortcutKeys: @Composable () -> Unit,
     viewportCommand: ViewportCommand?,
-    onKeyboard: () -> Unit,
-    onClipboard: () -> Unit,
     onOpenControls: () -> Unit,
     onRetryConnection: () -> Unit,
     onStopReconnect: () -> Unit,
@@ -1752,8 +1750,7 @@ private fun ConsoleBody(
 ) {
     val consoleColors = LocalConsoleColorScheme.current
     val compactKeysClosed = compactTyping && !extraKeysExpanded
-    val inlineMic = compactTyping && microphone?.active == true
-    ViewportWithKeyboard(modifier, keyboardVisible, compactKeysClosed, inlineMic, keyboard) {
+    ViewportWithKeyboard(modifier, keyboardVisible, compactKeysClosed, keyboard) {
         Box(Modifier.fillMaxSize()) {
             RemoteViewport(
                 input = input,
@@ -1776,36 +1773,34 @@ private fun ConsoleBody(
                     @Composable { MicrophoneWaveform(meter, Modifier.fillMaxWidth().height(52.dp)) }
                 },
                 expandedNavigationAction = {
-                    if (microphone != null) MicrophoneShortcut(microphone, showLabel = false)
+                    if (quickActionsVisible) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            shortcutKeys()
+                            if (microphone != null) MicrophoneShortcut(microphone, showLabel = false)
+                        }
+                    }
                 },
                 navigationActions = {
-                    if (quickActionsVisible) ConsoleQuickActions(
-                        session = session,
-                        microphoneShortcut = microphone,
-                        keyboardVisible = keyboardVisible,
-                        showLabels = showQuickActionLabels,
-                        onKeyboard = onKeyboard,
-                        onClipboard = onClipboard,
-                        onOpenControls = onOpenControls,
-                    ) else if (microphone?.active == true) {
-                        MicrophoneShortcut(microphone, showLabel = false)
-                    }
+                    if (quickActionsVisible) shortcutBar()
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            if (quickActionsVisible && !inlineMic && !viewNavigationVisible && session.connection.isSessionUsable) {
-                ConsoleQuickActions(
-                    session = session,
-                    microphoneShortcut = microphone?.takeUnless { it.active || compactTyping },
-                    keyboardVisible = keyboardVisible,
-                    showLabels = showQuickActionLabels,
-                    onKeyboard = onKeyboard,
-                    onClipboard = onClipboard,
-                    onOpenControls = onOpenControls,
-                    modifier = Modifier
-                        .align(if (compactKeysClosed) Alignment.CenterEnd else Alignment.BottomEnd)
-                        .padding(end = 8.dp, bottom = if (compactKeysClosed) 0.dp else 8.dp),
-                )
+            if (quickActionsVisible && !compactTyping && !viewNavigationVisible && session.connection.isSessionUsable) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    microphone?.meter?.let { meter ->
+                        Surface(shape = CircleShape, color = consoleColors.controlSurface) {
+                            MicrophoneWaveform(meter, Modifier.padding(horizontal = 12.dp).size(144.dp, 32.dp))
+                        }
+                    }
+                    shortcutBar()
+                }
             }
             if (!session.connection.isSessionUsable) {
                 Card(
@@ -2017,7 +2012,6 @@ private fun ViewportWithKeyboard(
     modifier: Modifier,
     keyboardVisible: Boolean,
     compactKeysClosed: Boolean,
-    inlineMic: Boolean,
     keyboard: @Composable () -> Unit,
     viewport: @Composable () -> Unit,
 ) {
@@ -2030,17 +2024,15 @@ private fun ViewportWithKeyboard(
     ) { children, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        // Without the mic row, leave the three floating actions clear of the Extra keys button.
-        val inset = if (inlineMic) 6.dp else 8.dp
-        val reserved = if (inlineMic) inset * 2 else 168.dp
-        val keysWidth = if (compactKeysClosed) (width - reserved.roundToPx()).coerceAtLeast(0) else width
+        val inset = 4.dp.roundToPx()
+        val keysWidth = if (compactKeysClosed) (width - 2 * inset).coerceAtLeast(0) else width
         val keys = children[1].measure(Constraints(maxWidth = keysWidth, maxHeight = height))
         val previewHeight = if (!keyboardVisible || compactKeysClosed) height else height - keys.height
         val preview = children[0].measure(Constraints.fixed(width, previewHeight))
         layout(width, height) {
             preview.placeRelative(0, 0)
             if (compactKeysClosed) {
-                keys.placeRelative(inset.roundToPx(), (height - keys.height) / 2)
+                keys.placeRelative(inset, (height - keys.height) / 2)
             } else {
                 keys.placeRelative(0, height - keys.height)
             }
@@ -2050,31 +2042,57 @@ private fun ViewportWithKeyboard(
 
 @Composable
 private fun ConsoleKeyboardContent(state: ConsoleContentState) {
-    // Very little height can remain above a landscape IME. Pin Stop and the two dictation
-    // keys next to the accessory instead of overlaying the buttons for closing the keyboard.
-    val mic = state.microphone?.takeIf { state.compactTyping && it.active }
-    val showShortcuts = mic != null && state.quickActionsVisible && state.session.connection.isSessionUsable
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        val accessory = if (mic == null) Modifier else Modifier.weight(1f)
-        Row(accessory, verticalAlignment = Alignment.CenterVertically) {
-            Box { KeyboardAccessory(state) }
-            if (showShortcuts) {
-                ConsoleQuickActions(
-                    session = state.session,
-                    keyboardVisible = state.keyboardVisible,
-                    showLabels = false,
-                    onKeyboard = state.onKeyboard,
-                    onClipboard = state.onClipboard,
-                    onOpenControls = state.onOpenControls,
-                    // Changing a scroll container around the native editor can dismiss the IME.
-                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                )
+    // Keep the IME host in the same composition slot. In a short landscape window
+    // only the secondary utilities scroll. The three keys and Stop remain pinned.
+    val compact = state.compactTyping
+    val closed = compact && !state.extraKeysExpanded
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        val accessory = if (closed) {
+            Modifier.widthIn(max = if (state.iconOnlyExtraKeys) 48.dp else 160.dp)
+        } else {
+            Modifier.weight(1f)
+        }
+        Box(accessory) { KeyboardAccessory(state) }
+        if (compact) {
+            ConsoleShortcutKeys(state.session, state.keyboardContextBoundary)
+            if (closed && state.quickActionsVisible) {
+                // Use the letterbox margins on either side of a landscape preview.
+                BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    val mic = state.microphone
+                    val forTools = maxWidth - if (mic == null) 0.dp else 52.dp
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (mic != null) CompactMicrophone(mic, showSignal = forTools >= 504.dp)
+                        ConsoleQuickActions(
+                            state = state,
+                            showLabels = false,
+                            showClipboard = forTools >= 144.dp || state.session.pasteProgress != null,
+                            microphoneShortcut = null,
+                            modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                        )
+                    }
+                }
+            } else if (state.microphone != null) {
+                CompactMicrophone(state.microphone, showSignal = false)
             }
         }
-        if (mic != null) {
-            BoxWithConstraints {
-                MicrophoneControl(mic, expanded = false, floating = maxWidth >= 500.dp)
+    }
+}
+
+@Composable
+private fun CompactMicrophone(mic: MicrophoneAction, showSignal: Boolean) {
+    Surface(shape = CircleShape, color = LocalConsoleColorScheme.current.controlSurfaceElevated) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (showSignal && mic.meter != null) {
+                MicrophoneWaveform(mic.meter, Modifier.padding(start = 12.dp, end = 4.dp).size(76.dp, 32.dp))
             }
+            MicrophoneShortcut(mic, showLabel = false)
         }
     }
 }
@@ -2113,15 +2131,7 @@ private fun TabletopQuickControls(
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        ConsoleQuickActions(
-            session = state.session,
-            microphoneShortcut = state.microphone?.takeUnless { it.active },
-            keyboardVisible = state.keyboardVisible,
-            showLabels = state.showQuickActionLabels,
-            onKeyboard = state.onKeyboard,
-            onClipboard = state.onClipboard,
-            onOpenControls = state.onOpenControls,
-        )
+        ConsoleShortcutBar(state)
         if (showViewPad) {
             RemoteScrollPad(
                 inputGeneration = state.session.sessionGeneration,
@@ -2137,16 +2147,41 @@ private fun TabletopQuickControls(
 }
 
 @Composable
+private fun ConsoleShortcutBar(state: ConsoleContentState) {
+    BoxWithConstraints(Modifier.widthIn(max = 840.dp).padding(horizontal = 4.dp).testTag("console-shortcuts")) {
+        val mic = state.microphone
+        val labels = state.showQuickActionLabels && maxWidth >= 560.dp
+        val split = !labels && maxWidth >= 560.dp
+        // Keep 48 dp targets. Clipboard is also in Controls on the narrowest phones.
+        val gap = 8.dp
+        val usable = maxWidth - gap - 2.dp // Leave room for pixel rounding across the buttons.
+        val tools = if (mic == null) 3 else 4
+        val clipboard = usable >= 48.dp * (3 + tools) || state.session.pasteProgress != null
+        val toolsWidth = 48.dp * (if (clipboard) tools else tools - 1)
+        val keyWidth = ((usable - toolsWidth) / 3).coerceIn(48.dp, 64.dp)
+        FlowRow(
+            modifier = if (split) Modifier.fillMaxWidth() else Modifier,
+            horizontalArrangement = if (split) Arrangement.SpaceBetween
+                else Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            ConsoleShortcutKeys(state.session, state.keyboardContextBoundary, keyWidth)
+            ConsoleQuickActions(state, labels, clipboard, mic)
+        }
+    }
+}
+
+@Composable
 private fun ConsoleQuickActions(
-    session: BackendSession,
-    keyboardVisible: Boolean,
+    state: ConsoleContentState,
     showLabels: Boolean,
-    onKeyboard: () -> Unit,
-    onClipboard: () -> Unit,
-    onOpenControls: () -> Unit,
+    showClipboard: Boolean,
+    microphoneShortcut: MicrophoneAction?,
     modifier: Modifier = Modifier,
-    microphoneShortcut: MicrophoneAction? = null,
 ) {
+    val session = state.session
+    val keyboardVisible = state.keyboardVisible
     val consoleColors = LocalConsoleColorScheme.current
     val keyboardActionDescription = stringResource(
         if (keyboardVisible) R.string.console_hide_keyboard else R.string.console_show_keyboard,
@@ -2189,72 +2224,52 @@ private fun ConsoleQuickActions(
     val statusDescription = listOf(connectionStatus, sessionSummary)
         .filter(String::isNotBlank)
         .joinToString(stringResource(R.string.console_status_separator))
-    val consoleActions: @Composable () -> Unit = {
-        ConsoleQuickAction(
-            icon = Icons.Default.Keyboard,
-            visibleLabel = keyboardLabel.takeIf { showLabels },
-            actionDescription = keyboardActionDescription,
-            state = keyboardStateDescription,
-            selected = keyboardVisible,
-            onClick = onKeyboard,
-            tag = "console-keyboard-action",
-        )
-        ConsoleQuickAction(
-            icon = if (pasteProgress == null) {
-                Icons.Default.ContentPaste
-            } else {
-                Icons.Default.Close
-            },
-            visibleLabel = clipboardLabel.takeIf { showLabels },
-            actionDescription = clipboardActionDescription,
-            enabled = pasteProgress != null || session.connection.isSessionUsable,
-            selected = pasteProgress != null,
-            progress = clipboardProgress?.let { progress -> { progress.value } },
-            onClick = onClipboard,
-            tag = "console-clipboard-action",
-        )
-        ConsoleQuickAction(
-            icon = Icons.Default.Settings,
-            visibleLabel = controlsLabel.takeIf { showLabels },
-            actionDescription = openControlsDescription,
-            state = statusDescription,
-            onClick = onOpenControls,
-            tag = "console-controls-action",
-            statusIcon = sessionStatusIcon(session.connection),
-            statusColor = sessionStatusColor(session),
-        )
-    }
-    if (!showLabels) {
-        Box(modifier.testTag("console-quick-actions")) {
-            FlowRow(
-                modifier = Modifier.testTag("console-quick-actions-icons"),
-                itemVerticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
-            ) {
-                // On narrow windows, keep both groups intact when the mic adds its two keys.
-                if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabel = false)
-                Row(verticalAlignment = Alignment.CenterVertically) { consoleActions() }
-            }
-        }
-        return
-    }
     Surface(
         modifier = modifier.testTag("console-quick-actions"),
-        shape = MaterialTheme.shapes.large,
-        color = consoleColors.controlSurfaceElevated,
+        shape = CircleShape,
+        color = consoleColors.controlSurface,
         contentColor = consoleColors.onSurface,
-        tonalElevation = 0.dp,
+        border = BorderStroke(1.dp, consoleColors.outline),
         shadowElevation = 4.dp,
     ) {
         Row(
-            modifier = Modifier
-                .padding(4.dp)
-                .testTag("console-quick-actions-labelled"),
+            modifier = Modifier.testTag(
+                if (showLabels) "console-quick-actions-labelled" else "console-quick-actions-icons"
+            ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabel = true)
-            consoleActions()
+            if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabel = showLabels)
+            ConsoleQuickAction(
+                icon = Icons.Default.Keyboard,
+                visibleLabel = keyboardLabel.takeIf { showLabels },
+                actionDescription = keyboardActionDescription,
+                state = keyboardStateDescription,
+                selected = keyboardVisible,
+                onClick = state.onKeyboard,
+                tag = "console-keyboard-action",
+            )
+            if (showClipboard) {
+                ConsoleQuickAction(
+                    icon = if (pasteProgress == null) Icons.Default.ContentPaste else Icons.Default.Close,
+                    visibleLabel = clipboardLabel.takeIf { showLabels },
+                    actionDescription = clipboardActionDescription,
+                    enabled = pasteProgress != null || session.connection.isSessionUsable,
+                    selected = pasteProgress != null,
+                    progress = clipboardProgress?.let { progress -> { progress.value } },
+                    onClick = state.onClipboard,
+                    tag = "console-clipboard-action",
+                )
+            }
+            ConsoleQuickAction(
+                icon = Icons.Default.Settings,
+                visibleLabel = controlsLabel.takeIf { showLabels },
+                actionDescription = openControlsDescription,
+                state = statusDescription,
+                onClick = state.onOpenControls,
+                tag = "console-controls-action",
+                statusIcon = sessionStatusIcon(session.connection),
+                statusColor = sessionStatusColor(session),
+            )
         }
     }
 }
@@ -2287,16 +2302,14 @@ internal fun ConsoleQuickAction(
             modifier = actionModifier.size(48.dp),
         ) {
             Surface(
-                modifier = Modifier.size(38.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = consoleColors.controlSurfaceElevated.copy(alpha = 0.96f),
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = if (selected) consoleColors.active.copy(alpha = 0.12f) else Color.Transparent,
                 contentColor = when {
                     !enabled -> consoleColors.onSurfaceMuted
                     selected -> consoleColors.active
                     else -> consoleColors.onSurface
                 },
-                tonalElevation = 0.dp,
-                shadowElevation = 4.dp,
             ) {
                 ConsoleQuickActionIcon(
                     icon = icon,
@@ -2368,7 +2381,7 @@ private fun ConsoleQuickActionIcon(
         Icon(
             icon,
             contentDescription = null,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(22.dp),
         )
         if (statusIcon != null) {
             Icon(

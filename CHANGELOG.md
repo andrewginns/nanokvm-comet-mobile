@@ -9,6 +9,12 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.28 (38) and Comet Mobile 0.1.11 (13)
+
+- Tap **Tab**, **Backspace** or **Enter** in the floating bar to send a key to the connected computer. All three stay available with the phone keyboard open or closed, including when you hide the pan bar.
+- The teal group contains remote keys. The adjacent group contains the app controls. On narrow screens you can find **Type phone clipboard** in Controls.
+- In Comet, starting and stopping microphone sharing leaves the three keys in place. You can use them before, during and after dictation.
+
 ### Comet Mobile 0.1.10 (12)
 
 - Check **Don’t show again for this Comet** when you start sharing. Future taps on the mic skip the confirmation for that profile. To restore it, turn on **Controls → Confirm before sharing microphone**.
