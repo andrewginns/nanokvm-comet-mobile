@@ -56,6 +56,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -1281,6 +1282,25 @@ class ConsoleScreenInstrumentedTest {
         shortcut.performClick()
         checkbox.assertIsOff()
         assertEquals(3, mic.starts)
+    }
+
+    @Test
+    fun holdingShortcutsWorksWithThePhoneKeyboardClosed() {
+        renderConsole(virtualWindow = DpSize(320.dp, 640.dp))
+        val duration = android.view.ViewConfiguration.getLongPressTimeout() + 320L
+        composeRule.onNodeWithTag("console-key-enter").performTouchInput { longClick(durationMillis = duration) }
+        assertEquals(
+            listOf(
+                RemoteKey.Shift to true, RemoteKey.Enter to true,
+                RemoteKey.Enter to false, RemoteKey.Shift to false,
+            ),
+            backend.keyEvents,
+        )
+        composeRule.onNodeWithTag("console-key-backspace").performTouchInput { longClick(durationMillis = duration) }
+        val repeats = backend.keyEvents.drop(4).chunked(2)
+        assertTrue(repeats.size >= 3)
+        repeats.forEach { assertEquals(listOf(RemoteKey.Backspace to true, RemoteKey.Backspace to false), it) }
+        composeRule.onNodeWithTag("keyboard-accessory").assertDoesNotExist()
     }
 
     @Test

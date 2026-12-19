@@ -9,6 +9,11 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.29 (39) and Comet Mobile 0.1.12 (14)
+
+- Hold **Backspace** on the floating bar to keep deleting. Lift your finger to stop.
+- Hold **Enter** to send **Shift+Enter** once. Tap for regular **Enter**. Both gestures work with the phone keyboard open or closed.
+
 ### NanoKVM Mobile 0.3.28 (38) and Comet Mobile 0.1.11 (13)
 
 - Tap **Tab**, **Backspace** or **Enter** in the floating bar to send a key to the connected computer. All three stay available with the phone keyboard open or closed, including when you hide the pan bar.

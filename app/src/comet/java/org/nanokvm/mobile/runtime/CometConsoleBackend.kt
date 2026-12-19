@@ -460,7 +460,9 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
     override fun scrollHorizontal(steps: Int) { input?.wheel(steps, 0) }
     override fun key(key: RemoteKey, pressed: Boolean) { input?.key(key, pressed) }
     override fun key(key: RemoteKey, pressed: Boolean, context: RemoteTextEditContext) { input?.key(key, pressed, context) }
-    override fun tapKey(key: RemoteKey, context: RemoteTextEditContext) { input?.tap(key, context) }
+    override fun tapKey(key: RemoteKey, context: RemoteTextEditContext, shifted: Boolean) {
+        input?.tap(key, context, shifted)
+    }
     override fun typeCommittedText(text: String, layout: KeyboardLayout) { input?.type(text, layout, false) }
     override suspend fun applyTextEdit(deleteBefore: Int, insertText: String, layout: KeyboardLayout, context: RemoteTextEditContext) =
         input?.edit(deleteBefore, insertText, layout, context) ?: RemoteTextEditResult.Stale

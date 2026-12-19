@@ -56,6 +56,88 @@ class RemoteTextEditBackendTest {
     }
 
     @Test
+    fun `toolbar holds do not release physical keys or add another Shift`() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val context = RemoteTextEditContext()
+            fixture.backend.key(RemoteKey.Backspace, true)
+            repeat(3) { fixture.backend.tapKey(RemoteKey.Backspace, context) }
+            fixture.backend.key(RemoteKey.Backspace, false)
+            fixture.backend.key(RemoteKey.RightShift, true)
+            fixture.backend.tapKey(RemoteKey.Enter, context, shifted = true)
+            fixture.backend.key(RemoteKey.RightShift, false)
+            advanceUntilIdle()
+            val held = setOf(HidModifier.RIGHT_SHIFT)
+            val expected = listOf(
+                HidKeyboardReport.create(keys = listOf(HidUsage.BACKSPACE)),
+                HidKeyboardReport.released(),
+                HidKeyboardReport.create(held),
+                HidKeyboardReport.create(held, listOf(HidUsage.ENTER)),
+                HidKeyboardReport.create(held),
+                HidKeyboardReport.released(),
+            )
+            assertEquals(expected.size, fixture.socket.frames.size)
+            expected.forEachIndexed { index, report ->
+                assertArrayEquals(report.toWireFrame(), fixture.socket.frames[index])
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `shifted Enter follows composition and leaves the next Enter plain`() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val context = RemoteTextEditContext()
+            val edit = async(start = CoroutineStart.UNDISPATCHED) {
+                fixture.backend.applyTextEdit(0, "x", KeyboardLayout.Us, context)
+            }
+            fixture.backend.tapKey(RemoteKey.Enter, context, shifted = true)
+            fixture.backend.tapKey(RemoteKey.Enter, context)
+            advanceUntilIdle()
+            assertEquals(RemoteTextEditResult.Submitted, edit.await())
+            val expected = listOf(
+                HidKeyboardReport.create(keys = listOf(HidUsage.X)),
+                HidKeyboardReport.released(),
+                HidKeyboardReport.create(setOf(HidModifier.LEFT_SHIFT), listOf(HidUsage.ENTER)),
+                HidKeyboardReport.released(),
+                HidKeyboardReport.create(keys = listOf(HidUsage.ENTER)),
+                HidKeyboardReport.released(),
+            )
+            assertEquals(expected.size, fixture.socket.frames.size)
+            expected.forEachIndexed { index, report ->
+                assertArrayEquals(report.toWireFrame(), fixture.socket.frames[index])
+            }
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun `shifted Enter restores held modifiers even when its context ends during the press`() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val context = RemoteTextEditContext()
+            fixture.backend.key(RemoteKey.Shift, true)
+            fixture.backend.key(RemoteKey.Control, true)
+            advanceUntilIdle()
+            fixture.socket.afterSend = context::invalidate
+            fixture.backend.tapKey(RemoteKey.Enter, context, shifted = true)
+            fixture.backend.tapKey(RemoteKey.Backspace, context)
+            advanceUntilIdle()
+            val held = setOf(HidModifier.LEFT_SHIFT, HidModifier.LEFT_CONTROL)
+            assertEquals(4, fixture.socket.frames.size)
+            assertArrayEquals(
+                HidKeyboardReport.create(held, listOf(HidUsage.ENTER)).toWireFrame(), fixture.socket.frames[2],
+            )
+            assertArrayEquals(HidKeyboardReport.create(held).toWireFrame(), fixture.socket.frames[3])
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun `unsupported replacement invalidates dependent queued edits before any deletion`() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         try {
@@ -67,6 +149,8 @@ class RemoteTextEditBackendTest {
                 fixture.backend.applyTextEdit(5, "don't ", KeyboardLayout.Us, context)
             }
             fixture.backend.tapKey(RemoteKey.Enter, context)
+            fixture.backend.tapKey(RemoteKey.Enter, context, shifted = true)
+            fixture.backend.tapKey(RemoteKey.Backspace, context)
             advanceUntilIdle()
             assertEquals(
                 RemoteTextEditResult.Rejected(RemoteTextEditRejection.UnsupportedText), unsupported.await(),

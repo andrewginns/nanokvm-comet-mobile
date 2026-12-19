@@ -35,11 +35,12 @@ import org.nanokvm.mobile.runtime.RemoteInputSink
 import org.nanokvm.mobile.runtime.RemoteKey
 import org.nanokvm.mobile.runtime.RemoteTextEditContext
 import org.nanokvm.mobile.runtime.RemoteTextEditResult
+import org.nanokvm.mobile.ui.input.ToolbarKeyTarget
 import java.util.concurrent.Executor
 import java.util.function.IntConsumer
 
 /** Android owns the editable; this view translates finished edits of its recent suffix into HID. */
-internal class NativeImeView(context: Context) : EditText(context) {
+internal class NativeImeView(context: Context) : EditText(context), ToolbarKeyTarget {
     var input: RemoteInputSink? = null
     var layout: KeyboardLayout = KeyboardLayout.Us
     var onRemoteKey: (RemoteKey, Boolean) -> Unit = { _, _ -> }
@@ -54,7 +55,8 @@ internal class NativeImeView(context: Context) : EditText(context) {
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var keepImeFocus = false
     private var connection: KeyboardConnection? = null
-    private var editContext = RemoteTextEditContext()
+    override var editContext = RemoteTextEditContext()
+        private set
     // Predicted text is guarded by editContext. A failed operation invalidates every dependent edit.
     private var submittedText = ""
     private var pendingEdits = 0
@@ -119,11 +121,16 @@ internal class NativeImeView(context: Context) : EditText(context) {
     }
 
     /** Toolbar keys must commit pending composition before their HID pair enters the same queue. */
-    fun sendToolbarKey(key: RemoteKey) {
+    override fun sendToolbarKey(key: RemoteKey, shifted: Boolean) {
         val token = editContext
         connection?.finishComposingText()
         if (!token.isValid || editContext !== token) return
-        sendSoftKey(key)
+        sendSoftKey(key, shifted = shifted)
+    }
+
+    /** The first Backspace already finished composition and retired the old editor. */
+    override fun repeatBackspace(token: RemoteTextEditContext) {
+        if (token === editContext && token.isValid) input?.tapKey(RemoteKey.Backspace, token)
     }
 
     private fun recoverText() {
@@ -189,8 +196,8 @@ internal class NativeImeView(context: Context) : EditText(context) {
         return true
     }
 
-    private fun sendSoftKey(key: RemoteKey, retire: Boolean = true) {
-        input?.tapKey(key, editContext)
+    private fun sendSoftKey(key: RemoteKey, retire: Boolean = true, shifted: Boolean = false) {
+        input?.tapKey(key, editContext, shifted)
         onSoftKeyConsumed()
         if (retire) retireEditor()
     }

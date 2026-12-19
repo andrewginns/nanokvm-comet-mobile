@@ -31,6 +31,30 @@ class CometInputTest {
         input.retire()
     }
 
+    @Test fun shiftedEnterIsOneStrokeThatPreservesEitherHeldShift() = runTest {
+        val sent = mutableListOf<String>()
+        val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})
+        val context = RemoteTextEditContext()
+        val enter = listOf(CometHid.key("Enter", true).hex(), CometHid.key("Enter", false).hex())
+        input.tap(RemoteKey.Enter, context, shifted = true)
+        input.tap(RemoteKey.Enter, context)
+        runCurrent()
+        assertEquals(
+            listOf(CometHid.key("ShiftLeft", true).hex()) + enter + CometHid.key("ShiftLeft", false).hex() + enter,
+            sent,
+        )
+        for (key in listOf(RemoteKey.Shift, RemoteKey.RightShift)) {
+            input.key(key, true)
+            runCurrent()
+            sent.clear()
+            input.tap(RemoteKey.Enter, context, shifted = true)
+            runCurrent()
+            assertEquals(enter, sent)
+            input.key(key, false)
+        }
+        input.retire()
+    }
+
     @Test fun queuedTapsKeepTheirTargetsAndReleaseBeforeTheNextMotion() = runTest {
         val sent = mutableListOf<String>()
         val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})
@@ -81,6 +105,8 @@ class CometInputTest {
         val result = input.edit(1, "🛰", KeyboardLayout.Us, context)
         assertEquals(RemoteTextEditResult.Rejected(RemoteTextEditRejection.UnsupportedText), result)
         input.tap(RemoteKey.Enter, context)
+        input.tap(RemoteKey.Enter, context, shifted = true)
+        input.tap(RemoteKey.Backspace, context)
         advanceUntilIdle()
         assertTrue(sent.isEmpty())
         input.retire()

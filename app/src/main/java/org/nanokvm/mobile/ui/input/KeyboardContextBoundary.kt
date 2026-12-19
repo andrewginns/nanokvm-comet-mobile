@@ -3,15 +3,24 @@ package org.nanokvm.mobile.ui.input
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.RemoteInputSink
 import org.nanokvm.mobile.runtime.RemoteKey
+import org.nanokvm.mobile.runtime.RemoteTextEditContext
+
+internal interface ToolbarKeyTarget {
+    val editContext: RemoteTextEditContext
+    fun sendToolbarKey(key: RemoteKey, shifted: Boolean = false)
+    fun repeatBackspace(token: RemoteTextEditContext)
+}
 
 /** Synchronous UI-thread handoff when another action can change the host's text/caret context. */
 class KeyboardContextBoundary {
-    private class Editor(val invalidate: () -> Unit, val toolbarKey: ((RemoteKey) -> Unit)?)
+    private class Editor(val invalidate: () -> Unit, val toolbar: ToolbarKeyTarget?)
 
     private var editor: Editor? = null
 
-    fun register(onToolbarKey: ((RemoteKey) -> Unit)? = null, callback: () -> Unit): () -> Unit {
-        val registration = Editor(callback, onToolbarKey)
+    internal val toolbar: ToolbarKeyTarget? get() = editor?.toolbar
+
+    internal fun register(toolbar: ToolbarKeyTarget? = null, callback: () -> Unit): () -> Unit {
+        val registration = Editor(callback, toolbar)
         editor = registration
         return {
             // Disposing an older editor must not detach the replacement editor.
@@ -21,7 +30,7 @@ class KeyboardContextBoundary {
 
     /** Use the current editor's composition, delivery token and one-shot modifiers, even with the IME hidden. */
     fun sendToolbarKey(key: RemoteKey) {
-        editor?.toolbarKey?.invoke(key)
+        toolbar?.sendToolbarKey(key)
     }
 
     fun invalidate() {

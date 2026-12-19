@@ -508,7 +508,7 @@ private fun NativeImeHost(
     val view = sinkView
     DisposableEffect(view, contextBoundary) {
         val unregister = view?.let { editor ->
-            contextBoundary?.register(onToolbarKey = editor::sendToolbarKey) { editor.clearCorrectionContext() }
+            contextBoundary?.register(toolbar = editor) { editor.clearCorrectionContext() }
         }
         onDispose { unregister?.invoke() }
     }

@@ -83,13 +83,19 @@ internal class CometInput(
         } }
     }
 
-    fun tap(key: RemoteKey, context: RemoteTextEditContext) {
+    fun tap(key: RemoteKey, context: RemoteTextEditContext, shifted: Boolean = false) {
         enqueue { owner -> runCurrent(owner) {
             val code = key.webCode()
             // A toolbar tap must not release a key still held on a physical keyboard.
             if (context.isValid && code !in keys) {
-                keyNow(code, true)
-                keyNow(code, false)
+                val addShift = shifted && "ShiftLeft" !in keys && "ShiftRight" !in keys
+                if (addShift) keyNow("ShiftLeft", true)
+                try {
+                    keyNow(code, true)
+                    keyNow(code, false)
+                } finally {
+                    if (addShift) keyNow("ShiftLeft", false)
+                }
             }
         } }
     }

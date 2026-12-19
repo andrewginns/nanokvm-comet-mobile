@@ -17,8 +17,13 @@ class KeyboardContextBoundaryTest {
         val calls = mutableListOf<RemoteKey>()
         boundary.sendToolbarKey(RemoteKey.Enter)
         val clear = { Unit }
-        val disposeOld = boundary.register(onToolbarKey = { error("Retired editor received a key") }, callback = clear)
-        val disposeCurrent = boundary.register(onToolbarKey = { calls.add(it) }, callback = clear)
+        fun target(send: (RemoteKey) -> Unit) = object : ToolbarKeyTarget {
+            override val editContext = RemoteTextEditContext()
+            override fun sendToolbarKey(key: RemoteKey, shifted: Boolean) = send(key)
+            override fun repeatBackspace(token: RemoteTextEditContext) = send(RemoteKey.Backspace)
+        }
+        val disposeOld = boundary.register(target { error("Retired editor received a key") }, clear)
+        val disposeCurrent = boundary.register(target { calls.add(it) }, clear)
         disposeOld()
         boundary.sendToolbarKey(RemoteKey.Backspace)
         boundary.sendToolbarKey(RemoteKey.Enter)

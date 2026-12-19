@@ -50,11 +50,16 @@ interface RemoteInputSink {
         context.invalidate()
         return RemoteTextEditResult.Rejected(RemoteTextEditRejection.Unavailable)
     }
-    /** A soft-key pair ordered after edits and canceled when their typing context failed. */
-    fun tapKey(key: RemoteKey, context: RemoteTextEditContext) {
+    /** A soft-key pair ordered after edits. Temporary Shift applies only to this stroke. */
+    fun tapKey(key: RemoteKey, context: RemoteTextEditContext, shifted: Boolean = false) {
         if (!context.isValid) return
-        key(key, true)
-        key(key, false)
+        if (shifted) key(RemoteKey.Shift, true)
+        try {
+            key(key, true)
+        } finally {
+            key(key, false)
+            if (shifted) key(RemoteKey.Shift, false)
+        }
     }
     fun key(key: RemoteKey, pressed: Boolean)
     /** Guard a physical down that follows pending text; its matching up remains a safety release. */

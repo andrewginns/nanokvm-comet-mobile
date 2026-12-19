@@ -359,6 +359,7 @@
     <string name="console_key_escape">Remote Esc</string>
     <string name="console_key_tab">Tab</string>
     <string name="console_key_enter">Enter</string>
+    <string name="console_key_shift_enter">Send Shift+Enter</string>
     <string name="console_key_backspace">Backspace</string>
     <string name="console_key_delete">Del</string>
     <string name="console_key_arrow_left">←</string>

@@ -937,14 +937,16 @@ internal class NanoKvmConsoleBackend internal constructor(
         if (queued == null) context?.invalidate()
     }
 
-    override fun tapKey(key: RemoteKey, context: RemoteTextEditContext) {
+    override fun tapKey(key: RemoteKey, context: RemoteTextEditContext, shifted: Boolean) {
         if (!context.isValid) return
         val queued = queueKeyboardCommandAfterPaste(
             onEpochRejected = context::invalidate,
         ) {
             synchronized(stateLock) {
                 if (!context.isValid) return@synchronized
-                val pressed = runCatching { keyNow(key, true) }.getOrDefault(false)
+                // A toolbar repeat must never release a key held on a physical keyboard.
+                if (key.toUsage()?.let(keyboardState::isPressed) == true) return@synchronized
+                val pressed = runCatching { keyNow(key, true, shifted) }.getOrDefault(false)
                 // Once the down may have been sent, always attempt its release even if the UI
                 // invalidates the context during that send.
                 val released = runCatching { keyNow(key, false) }.getOrDefault(false)
@@ -954,7 +956,7 @@ internal class NanoKvmConsoleBackend internal constructor(
         if (queued == null) context.invalidate()
     }
 
-    private fun keyNow(key: RemoteKey, pressed: Boolean): Boolean {
+    private fun keyNow(key: RemoteKey, pressed: Boolean, shifted: Boolean = false): Boolean {
         val socket: NanoKvmInputSocket?
         val report: HidKeyboardReport
         synchronized(stateLock) {
@@ -968,7 +970,11 @@ internal class NanoKvmConsoleBackend internal constructor(
                 usage != null -> keyboardState.release(usage)
                 else -> Unit
             }
-            report = keyboardState.snapshot()
+            report = if (shifted && HidModifier.RIGHT_SHIFT !in keyboardState.modifiersSnapshot()) {
+                keyboardState.snapshotWithModifiers(setOf(HidModifier.LEFT_SHIFT))
+            } else {
+                keyboardState.snapshot()
+            }
         }
         return socket?.sendKeyboard(report) == true
     }

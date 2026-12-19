@@ -12,6 +12,7 @@ import android.view.KeyEvent
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
@@ -26,11 +27,18 @@ import androidx.compose.material3.Button
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -46,6 +54,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
+import org.nanokvm.mobile.runtime.BackendSession
+import org.nanokvm.mobile.runtime.ConnectionState
 import org.nanokvm.mobile.runtime.KeyboardLayout
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.RemoteInputSink
@@ -55,6 +65,7 @@ import org.nanokvm.mobile.runtime.RemoteTextEditResult
 import org.nanokvm.mobile.runtime.RemoteTextEditRejection
 import org.nanokvm.mobile.ui.components.ConsoleKeyboard
 import org.nanokvm.mobile.ui.input.KeyboardContextBoundary
+import org.nanokvm.mobile.ui.screens.ConsoleShortcutKeys
 import org.nanokvm.mobile.ui.theme.NanoKvmTheme
 
 /** Exercises the production editor and records host input without opening a network connection. */
@@ -397,6 +408,140 @@ class NativeKeyboardInstrumentedTest {
     }
 
     @Test
+    fun toolbarTapsSendOneOrdinaryKeyPairEach() {
+        renderKeyboard()
+        composeRule.runOnIdle { sink.setRemoteDocument("cat") }
+        toolbarKey(R.string.console_key_backspace).performTouchInput { click() }
+        toolbarKey(R.string.console_key_enter).performTouchInput { click() }
+        composeRule.runOnIdle {
+            assertEquals("ca\n", sink.remoteText.value)
+            assertEquals(
+                listOf(
+                    RemoteKey.Backspace to true, RemoteKey.Backspace to false,
+                    RemoteKey.Enter to true, RemoteKey.Enter to false,
+                ),
+                sink.keyEvents,
+            )
+        }
+    }
+
+    @Test
+    fun holdingToolbarEnterFinishesCompositionThenSendsOnlyOneShiftEnter() {
+        renderKeyboard()
+        val enter = toolbarKey(R.string.console_key_enter)
+        composeRule.runOnIdle { assertTrue(connection().setComposingText("cat", 1)) }
+        enter.performTouchInput { longClick(durationMillis = holdMillis) }
+        composeRule.runOnIdle {
+            assertEquals("cat\n", sink.remoteText.value)
+            assertEquals(
+                listOf(
+                    RemoteKey.Shift to true, RemoteKey.Enter to true,
+                    RemoteKey.Enter to false, RemoteKey.Shift to false,
+                ),
+                sink.keyEvents,
+            )
+        }
+    }
+
+    @Test
+    fun accessibleShiftEnterDoesNotSendAfterRejectedComposition() {
+        renderKeyboard()
+        val enter = toolbarKey(R.string.console_key_enter)
+        composeRule.runOnIdle {
+            sink.editResult = RemoteTextEditResult.Rejected(RemoteTextEditRejection.UnsupportedText)
+            assertTrue(connection().setComposingText("\u2603", 1))
+        }
+        enter.performSemanticsAction(SemanticsActions.OnLongClick)
+        composeRule.runOnIdle {
+            assertEquals(listOf(0 to "\u2603"), sink.textEdits)
+            assertTrue(sink.keyEvents.isEmpty())
+        }
+    }
+
+    @Test
+    fun toolbarBackspaceRepeatsOnlyWhilePressedAndStopsWithoutAReleaseTap() {
+        renderKeyboard()
+        val backspace = toolbarKey(R.string.console_key_backspace)
+        val text = "abcdefghijklmnop"
+        composeRule.runOnIdle { sink.setRemoteDocument(text) }
+        withManualClock {
+            backspace.performTouchInput { down(center) }
+            composeRule.mainClock.advanceTimeBy(holdMillis)
+            val pairs = composeRule.runOnIdle { sink.keyEvents.chunked(2) }
+            assertTrue("Expected repeated Backspace pairs, got $pairs", pairs.size >= 3)
+            pairs.forEach { assertEquals(listOf(RemoteKey.Backspace to true, RemoteKey.Backspace to false), it) }
+            backspace.performTouchInput { up() }
+            composeRule.mainClock.advanceTimeBy(holdMillis)
+            composeRule.runOnIdle {
+                assertEquals(pairs.flatten(), sink.keyEvents)
+                assertEquals(text.dropLast(pairs.size), sink.remoteText.value)
+            }
+        }
+    }
+
+    @Test
+    fun toolbarBackspaceCannotContinueDeletingAtANewCaret() {
+        renderKeyboard()
+        val backspace = toolbarKey(R.string.console_key_backspace)
+        withManualClock {
+            backspace.performTouchInput { down(center) }
+            composeRule.mainClock.advanceTimeBy(holdMillis)
+            composeRule.runOnIdle {
+                assertTrue(sink.keyEvents.isNotEmpty())
+                contextBoundary.invalidate()
+                sink.setRemoteDocument("another field")
+            }
+            composeRule.mainClock.advanceTimeBy(holdMillis)
+            backspace.performTouchInput { up() }
+            composeRule.runOnIdle {
+                assertTrue(sink.keyEvents.isEmpty())
+                assertEquals("another field", sink.remoteText.value)
+            }
+        }
+    }
+
+    @Test
+    fun cancellingToolbarBackspaceStopsRepeatsAndAllowsTheNextTap() {
+        renderKeyboard()
+        val backspace = toolbarKey(R.string.console_key_backspace)
+        withManualClock {
+            backspace.performTouchInput { down(center) }
+            composeRule.mainClock.advanceTimeBy(holdMillis)
+            backspace.performTouchInput { cancel() }
+            val count = composeRule.runOnIdle { sink.keyEvents.size }
+            assertTrue(count > 0)
+            composeRule.mainClock.advanceTimeBy(holdMillis)
+            composeRule.runOnIdle { assertEquals(count, sink.keyEvents.size) }
+            backspace.performTouchInput { click() }
+            composeRule.runOnIdle { assertEquals(count + 2, sink.keyEvents.size) }
+        }
+    }
+
+    @Test
+    fun inputReleaseWhileEnterIsPressedSuppressesBothShiftEnterAndPlainEnter() {
+        renderKeyboard()
+        val enter = toolbarKey(R.string.console_key_enter)
+        withManualClock {
+            enter.performTouchInput { down(center) }
+            composeRule.runOnIdle { generation.longValue++ }
+            composeRule.mainClock.advanceTimeBy(holdMillis)
+            enter.performTouchInput { up() }
+            composeRule.runOnIdle { assertTrue(sink.keyEvents.isEmpty()) }
+        }
+    }
+
+    @Test
+    fun slidingOffEitherToolbarKeyDoesNotType() {
+        renderKeyboard()
+        for (label in listOf(R.string.console_key_backspace, R.string.console_key_enter)) {
+            toolbarKey(label).performTouchInput {
+                swipe(center, Offset(-width.toFloat(), centerY), durationMillis = 160)
+            }
+        }
+        composeRule.runOnIdle { assertTrue(sink.keyEvents.isEmpty()) }
+    }
+
+    @Test
     fun shiftAloneDoesNotDiscardAWholeImeCommit() {
         renderKeyboard()
         composeRule.onNodeWithText(composeRule.activity.getString(R.string.console_key_shift))
@@ -536,6 +681,20 @@ class NativeKeyboardInstrumentedTest {
         }
     }
 
+    private val holdMillis get() = ViewConfiguration.getLongPressTimeout() + 320L
+
+    private fun toolbarKey(label: Int) =
+        composeRule.onNodeWithContentDescription(composeRule.activity.getString(label))
+
+    private fun withManualClock(block: () -> Unit) {
+        composeRule.mainClock.autoAdvance = false
+        try {
+            block()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
     private fun awaitInstalledKeyboardReady() {
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             composeRule.runOnIdle {
@@ -609,7 +768,11 @@ class NativeKeyboardInstrumentedTest {
         val output = File(instrumentation.targetContext.cacheDir, "native-ime-windows.xml")
         val nextOutput = File(instrumentation.targetContext.cacheDir, "native-ime-windows.next.xml")
         val end = SystemClock.uptimeMillis() + liveMs
+        val clock = composeRule.mainClock
+        val autoAdvance = clock.autoAdvance
+        var lastFrame = SystemClock.uptimeMillis()
         try {
+            clock.autoAdvance = false
             while (SystemClock.uptimeMillis() < end) {
                 val state = composeRule.runOnIdle {
                     val focusedEditor = editor() as? EditText
@@ -646,9 +809,18 @@ class NativeKeyboardInstrumentedTest {
                     xml.endDocument()
                 }
                 check(nextOutput.renameTo(output)) { "Could not publish the complete live keyboard tree" }
-                SystemClock.sleep(500L)
+                // External touches don't advance Compose's virtual clock. Keep holds and repeats
+                // on wall time while the manual fixture waits between accessibility snapshots.
+                val nextSnapshot = minOf(end, SystemClock.uptimeMillis() + 500L)
+                while (SystemClock.uptimeMillis() < nextSnapshot) {
+                    SystemClock.sleep(16L)
+                    val now = SystemClock.uptimeMillis()
+                    clock.advanceTimeBy(now - lastFrame, ignoreFrameDuration = true)
+                    lastFrame = now
+                }
             }
         } finally {
+            clock.autoAdvance = autoAdvance
             automation.serviceInfo = automation.serviceInfo.apply { flags = originalFlags }
             output.delete()
             nextOutput.delete()
@@ -663,6 +835,13 @@ class NativeKeyboardInstrumentedTest {
                     if (!visible.value) {
                         Button(onClick = { visible.value = true }) { Text("Reopen test keyboard") }
                     }
+                    ConsoleShortcutKeys(
+                        session = BackendSession(
+                            connection = ConnectionState.Connected,
+                            inputReleaseGeneration = generation.longValue,
+                        ),
+                        keyboard = contextBoundary,
+                    )
                     ConsoleKeyboard(
                         input = sink,
                         visible = visible.value,

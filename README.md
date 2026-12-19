@@ -55,7 +55,7 @@ The default zoom targets 78% of the available height. If the fitted picture alre
 
 ### Send a key without opening the keyboard
 
-The teal group sends **Tab**, **Backspace** and **Enter** directly to the connected computer. The keys stay in place when you start or stop the mic and remain available if you hide the pan bar. They pause while the app types clipboard text.
+The teal group sends **Tab**, **Backspace** and **Enter** directly to the connected computer. Hold **Backspace** to keep deleting until you lift your finger. Hold **Enter** to send **Shift+Enter** once, or tap it for regular **Enter**. The keys stay in place when you start or stop the mic and remain available if you hide the pan bar. They pause while the app types clipboard text.
 
 Use the adjacent group to open the keyboard, paste or change settings. On narrow screens, open **Controls → Type phone clipboard** to paste.
 
