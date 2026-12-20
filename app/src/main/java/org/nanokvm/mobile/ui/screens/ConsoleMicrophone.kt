@@ -7,18 +7,24 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -28,14 +34,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -48,6 +52,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -58,7 +65,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,19 +77,25 @@ import org.nanokvm.mobile.runtime.MicrophoneMeter
 import org.nanokvm.mobile.runtime.MicrophoneState
 import org.nanokvm.mobile.runtime.MicrophoneState.Failure
 import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
+import org.nanokvm.mobile.ui.theme.microphoneGlass
 
 internal class MicrophoneAction(
     val active: Boolean,
     val meter: MicrophoneMeter?,
+    val minimal: Boolean,
     val destination: String,
     val label: String,
     val status: String,
     val onClick: () -> Unit,
+    val onLongClick: () -> Unit,
+    val exitMinimal: () -> Unit,
     val skipConfirmation: Boolean,
     val onSkipConfirmationChange: (Boolean) -> Unit,
 ) {
     val icon: ImageVector get() = if (active) Icons.Default.MicOff else Icons.Default.Mic
 }
+
+private enum class MicPresentation { Standard, Minimal }
 
 /** Consent is specific to the visible, authenticated target. A remembered Android grant alone never starts audio. */
 @Composable
@@ -100,17 +112,39 @@ internal fun microphoneAction(
     val state = current
     val meter = (state as? MicrophoneState.Live)?.meter
     val active = state != MicrophoneState.Off && state !is Failure
-    var confirm by remember(controls, destination, connected) { mutableStateOf(false) }
+    var confirmation by remember(controls, destination, connected) { mutableStateOf<MicPresentation?>(null) }
+    // Rotation can restore the presentation of an ongoing attempt, never permission to start one.
+    var minimalRequested by rememberSaveable(controls, destination, connected) { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (!active) minimalRequested = false
+    }
+    fun start(presentation: MicPresentation) {
+        minimalRequested = presentation == MicPresentation.Minimal
+        controls.start(destination)
+    }
+    fun request(presentation: MicPresentation) {
+        closePanel()
+        when {
+            active && presentation == MicPresentation.Standard -> controls.stop()
+            !connected -> return
+            active -> minimalRequested = true
+            skipConfirmation -> start(presentation)
+            else -> confirmation = presentation
+        }
+    }
     val target = name.ifBlank { destination.authority }
-    if (confirm && connected) {
+    confirmation?.let { presentation ->
         // Cancelling or switching sessions discards the checkbox along with the dialog.
         var skipNextTime by remember(controls, destination) { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { confirm = false },
+            onDismissRequest = { confirmation = null },
             title = { Text(stringResource(R.string.mic_confirm_title, target)) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     Text(stringResource(R.string.mic_confirm_body, destination.authority))
+                    if (presentation == MicPresentation.Minimal) {
+                        Text(stringResource(R.string.mic_minimal_help), Modifier.padding(top = 12.dp))
+                    }
                     Row(
                         Modifier
                             .padding(top = 8.dp)
@@ -129,15 +163,15 @@ internal fun microphoneAction(
             confirmButton = {
                 Button(
                     onClick = {
-                        confirm = false
-                        controls.start(destination)
+                        confirmation = null
+                        start(presentation)
                         if (skipNextTime) onSkipConfirmationChange(true)
                     },
                     modifier = Modifier.testTag("microphone-confirm"),
                 ) { Text(stringResource(R.string.mic_start)) }
             },
             dismissButton = {
-                TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.console_cancel)) }
+                TextButton(onClick = { confirmation = null }) { Text(stringResource(R.string.console_cancel)) }
             },
         )
     }
@@ -198,6 +232,7 @@ internal fun microphoneAction(
     return MicrophoneAction(
         active = active,
         meter = meter,
+        minimal = connected && minimalRequested && meter != null,
         destination = target,
         label = stringResource(when {
             meter != null -> R.string.mic_stop
@@ -211,107 +246,138 @@ internal fun microphoneAction(
             MicrophoneState.Connecting -> R.string.mic_connecting
             else -> R.string.mic_off
         }),
-        onClick = {
-            closePanel()
-            when {
-                active -> controls.stop()
-                connected && skipConfirmation -> controls.start(destination)
-                connected -> confirm = true
-            }
-        },
+        onClick = { request(MicPresentation.Standard) },
+        onLongClick = { request(MicPresentation.Minimal) },
+        exitMinimal = { minimalRequested = false },
         skipConfirmation = skipConfirmation,
         onSkipConfirmationChange = onSkipConfirmationChange,
     )
 }
 
-/** The same quick action becomes a dedicated Stop target while the pan bar stays interactive. */
 @Composable
 internal fun MicrophoneShortcut(action: MicrophoneAction, showLabel: Boolean) {
-    if (!action.active) {
-        ConsoleQuickAction(
-            icon = action.icon,
-            visibleLabel = stringResource(R.string.mic_short).takeIf { showLabel },
-            actionDescription = action.label,
-            state = action.status,
-            onClick = action.onClick,
-            tag = "microphone-quick-action",
-        )
-        return
-    }
     MicrophoneControl(action, expanded = showLabel, floating = false)
 }
 
-/** Floating fallback keeps Stop and the level available while the shortcut bar is hidden. */
+/** Shares a single tap/hold target across the toolbar, compact keyboard and floating fallback. */
 @Composable
 internal fun MicrophoneControl(
     action: MicrophoneAction,
     modifier: Modifier = Modifier,
     expanded: Boolean,
     floating: Boolean = true,
-) {
+) = key(action.active) {
     val colors = LocalConsoleColorScheme.current
     val meter = action.meter
-    val accent = if (meter != null) colors.critical else colors.warning
+    val accent = if (meter != null) StopCoral else colors.warning
     val status = stringResource(R.string.mic_status_target, action.status, action.destination)
-    val compact = !floating
+    val shape = if (floating && meter == null) RoundedCornerShape(16.dp) else CircleShape
     val buttonSize = when {
         floating -> Modifier.heightIn(min = 48.dp)
         expanded -> Modifier.size(84.dp, 56.dp)
         else -> Modifier.size(48.dp)
     }
-    Surface(
-        onClick = action.onClick,
+    Row(
         modifier = modifier
             .then(buttonSize)
+            .testTag(if (action.active) "microphone-stop" else "microphone-quick-action")
+            .clip(shape)
+            .then(
+                when {
+                    meter != null -> Modifier.microphoneGlass()
+                    action.active -> Modifier
+                        .background(accent.copy(alpha = 0.14f).compositeOver(colors.controlSurface))
+                        .border(1.dp, accent.copy(alpha = 0.6f), shape)
+                    else -> Modifier
+                },
+            )
+            .combinedClickable(
+                role = Role.Button,
+                onLongClickLabel = stringResource(R.string.mic_minimal),
+                onLongClick = action.onLongClick,
+                onClick = action.onClick,
+            )
+            .semantics {
+                contentDescription = action.label
+                stateDescription = status
+                if (action.active) liveRegion = LiveRegionMode.Polite
+            }
+            .then(if (floating) Modifier.padding(horizontal = 12.dp, vertical = 6.dp) else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (floating && meter != null) {
+            MicrophoneWaveform(meter, Modifier.size(82.dp, 28.dp))
+        }
+        if (expanded && floating) {
+            Column(Modifier.weight(1f, fill = false).widthIn(max = 144.dp).clearAndSetSemantics {}) {
+                Text(action.status, style = MaterialTheme.typography.labelLarge, color = accent, maxLines = 2)
+                Text(
+                    action.destination, style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurface,
+                )
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            when {
+                !action.active -> Icon(Icons.Default.Mic, null, Modifier.size(22.dp), tint = colors.onSurface)
+                meter != null -> MicrophoneStopGlyph()
+                else -> Box(contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(26.dp), color = accent, strokeWidth = 2.dp)
+                    Icon(Icons.Default.Close, null, Modifier.size(18.dp), tint = accent)
+                }
+            }
+            if (expanded && !floating) {
+                val label = when {
+                    !action.active -> R.string.mic_short
+                    meter == null -> R.string.console_cancel
+                    else -> R.string.console_quick_stop
+                }
+                Text(
+                    stringResource(label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (action.active) accent else colors.onSurface,
+                    maxLines = 1,
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+        }
+    }
+}
+
+private val StopCoral = Color(0xFFFF8276)
+private val stopGlow = Brush.radialGradient(listOf(StopCoral.copy(alpha = 0.32f), StopCoral.copy(alpha = 0f)))
+
+@Composable
+private fun MicrophoneStopGlyph(compact: Boolean = false) {
+    Box(Modifier.size(28.dp).background(stopGlow), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(if (compact) 10.dp else 14.dp).background(StopCoral, RoundedCornerShape(23)))
+    }
+}
+
+/** Keep a one-tap stop within reach, with a 48 dp hit area around the smaller visible trace. */
+@Composable
+internal fun MinimalMicrophoneIndicator(action: MicrophoneAction) {
+    val status = stringResource(R.string.mic_status_target, action.status, action.destination)
+    Box(
+        Modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
             .testTag("microphone-stop")
             .semantics {
-                role = Role.Button
                 contentDescription = action.label
                 stateDescription = status
                 liveRegion = LiveRegionMode.Polite
-            },
-        shape = if (compact) CircleShape else RoundedCornerShape(16.dp),
-        color = accent.copy(alpha = 0.14f).compositeOver(colors.controlSurface),
-        contentColor = accent,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+            }
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = action.onClick)
+            .padding(vertical = 8.dp),
     ) {
         Row(
-            modifier = if (compact) Modifier else Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            modifier = Modifier.size(120.dp, 32.dp).microphoneGlass().padding(start = 7.dp, end = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (floating && meter != null) {
-                MicrophoneWaveform(meter, Modifier.width(84.dp).height(32.dp))
-            }
-            if (expanded && floating) {
-                Column(Modifier.weight(1f, fill = false).widthIn(max = 144.dp).clearAndSetSemantics {}) {
-                    Text(action.status, style = MaterialTheme.typography.labelLarge, maxLines = 2)
-                    Text(
-                        action.destination, style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.onSurface,
-                    )
-                }
-            }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(contentAlignment = Alignment.Center) {
-                    if (meter == null) {
-                        CircularProgressIndicator(Modifier.size(26.dp), color = accent, strokeWidth = 2.dp)
-                    }
-                    Icon(
-                        if (meter != null) Icons.Default.Stop else Icons.Default.Close,
-                        contentDescription = null,
-                        modifier = Modifier.size(if (meter != null) 28.dp else 18.dp),
-                    )
-                }
-                if (expanded && compact) {
-                    Text(
-                        stringResource(if (meter == null) R.string.console_cancel else R.string.console_quick_stop),
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        modifier = Modifier.clearAndSetSemantics {},
-                    )
-                }
-            }
+            MicrophoneWaveform(requireNotNull(action.meter), Modifier.size(84.dp, 22.dp))
+            MicrophoneStopGlyph(compact = true)
         }
     }
 }

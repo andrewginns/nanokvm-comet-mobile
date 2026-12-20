@@ -63,7 +63,9 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
@@ -1242,6 +1244,297 @@ class ConsoleScreenInstrumentedTest {
         override fun stop() { state.value = MicrophoneState.Off }
     }
 
+    private val holdDuration get() = android.view.ViewConfiguration.getLongPressTimeout() + 200L
+
+    private fun assertScreenKeptOn(expected: Boolean) {
+        fun keepsAwake(view: View): Boolean = view.keepScreenOn ||
+            (view is ViewGroup && (0 until view.childCount).any { keepsAwake(view.getChildAt(it)) })
+        composeRule.runOnIdle { assertEquals(expected, keepsAwake(composeRule.activity.window.decorView)) }
+    }
+
+    private fun assertWaveformFollowsAudio(meter: MicrophoneMeter) {
+        val signal = composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true)
+        // The bright trace leaves the centre line only when PCM data arrives.
+        fun hasSignal(): Boolean {
+            val pixels = signal.captureToImage().asAndroidBitmap()
+            val y = pixels.height / 4
+            return (0 until pixels.width).any { x ->
+                val color = pixels.getPixel(x, y)
+                Color.blue(color) > 110 && Color.blue(color) - Color.red(color) > 22
+            }
+        }
+        assertFalse("No signal before a capture block arrives", hasSignal())
+        repeat(12) {
+            meter.acceptPcm16(java.nio.ByteBuffer.wrap(byteArrayOf(0, 64, 0, -64)), 4)
+            composeRule.mainClock.advanceTimeBy(32)
+        }
+        assertTrue("Incoming audio should change the waveform", hasSignal())
+        composeRule.mainClock.advanceTimeBy(1800)
+        assertFalse("Silence should clear the waveform", hasSignal())
+    }
+
+    private fun assertMinimalConsole() {
+        listOf("console-shortcuts", "console-quick-actions", "console-shortcut-keys", "view-navigation-panel",
+            "view-navigation-controls", "keyboard-accessory", "console-control-sheet").forEach {
+            composeRule.onNodeWithTag(it).assertDoesNotExist()
+        }
+        val preview = composeRule.onNodeWithTag("remote-preview").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(composeRule.onRoot().fetchSemanticsNode().boundsInRoot, preview)
+        assertEquals(preview, composeRule.onNodeWithTag("remote-input-layer").fetchSemanticsNode().boundsInRoot)
+        val stop = composeRule.onNodeWithTag("microphone-stop").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Stop microphone").fetchSemanticsNode().boundsInRoot
+        val wave = composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(stop.contains(wave.center) && stop.width < preview.width / 2)
+        assertScreenKeptOn(true)
+    }
+
+    private fun startMinimalConsole(): TestMicrophone {
+        val mic = TestMicrophone()
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            skipMicrophoneConfirmation = mutableStateOf(true),
+        )
+        composeRule.onNodeWithTag("microphone-quick-action").performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.runOnIdle {
+            assertEquals(1, mic.starts)
+            mic.state.value = MicrophoneState.Live(MicrophoneMeter())
+        }
+        assertMinimalConsole()
+        return mic
+    }
+
+    @Test
+    fun minimalMicrophoneRespectsConsentWaitsForLiveAndRestoresControlsWithoutStopping() {
+        val mic = TestMicrophone()
+        renderConsole(features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic))
+        val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val pad = composeRule.onNodeWithTag("view-navigation-panel")
+        assertScreenKeptOn(false)
+        shortcut.performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.onNodeWithTag("microphone-confirm").assertIsDisplayed()
+        assertEquals(0, mic.starts)
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertScreenKeptOn(false)
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithTag("console-microphone-action").performScrollTo()
+            .performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        assertEquals(1, mic.starts)
+        pad.assertIsDisplayed()
+        stop.assertContentDescriptionEquals("Cancel microphone setup")
+        composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).assertDoesNotExist()
+        assertScreenKeptOn(true)
+        val live = MicrophoneState.Live(MicrophoneMeter())
+        composeRule.runOnIdle { mic.state.value = live }
+        assertMinimalConsole()
+        assertWaveformFollowsAudio(live.meter)
+        assertEquals(true, backend.relativePointer)
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        pad.assertIsDisplayed()
+        assertSame(live, mic.state.value)
+        assertEquals(false, backend.relativePointer)
+        assertScreenKeptOn(true)
+
+        // Holding the live shortcut reuses this stream. A normal tap on the small waveform ends it.
+        stop.performTouchInput { longClick(durationMillis = holdDuration) }
+        assertMinimalConsole()
+        assertSame(live, mic.state.value)
+        assertEquals(1, mic.starts)
+        composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).performTouchInput { click() }
+        shortcut.assertIsDisplayed()
+        pad.assertIsDisplayed()
+        assertScreenKeptOn(false)
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(0, backend.remoteInputCallCount)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    @Test
+    fun minimalMicrophoneIgnoresTapsAndOnlyStationaryHoldsClickAtTheCursor() {
+        val mic = startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        layer.performTouchInput {
+            click()
+            doubleClick()
+            down(0, center)
+            down(1, Offset(centerX + 100f, centerY))
+            up(1)
+            advanceEventTime(holdDuration)
+            up(0)
+            down(center)
+            cancel()
+            down(0, center)
+            down(1, Offset(centerX + 100f, centerY))
+            down(2, Offset(centerX - 100f, centerY))
+            advanceEventTime(holdDuration)
+            up(2)
+            up(1)
+            up(0)
+        }
+        assertEquals(0, backend.remoteInputCallCount)
+        layer.performTouchInput {
+            longClick(durationMillis = holdDuration * 2)
+            down(0, center)
+            advanceEventTime(100)
+            down(1, Offset(centerX + 100f, centerY))
+            moveTo(1, Offset(centerX + 101f, centerY))
+            advanceEventTime(holdDuration * 2)
+            up(0)
+            up(1)
+        }
+        assertEquals(
+            listOf(MouseButton.Left to true, MouseButton.Left to false,
+                MouseButton.Right to true, MouseButton.Right to false),
+            backend.mouseButtonEvents,
+        )
+        assertEquals(4, backend.remoteInputCallCount)
+
+        // Start in the portrait letterbox, outside the frame. A pause after moving is not a hold.
+        layer.performTouchInput {
+            down(Offset(width * 0.2f, height * 0.1f))
+            moveTo(Offset(width * 0.8f, height * 0.2f))
+            advanceEventTime(holdDuration)
+            up()
+        }
+        assertTrue(backend.relativeMoveCalls > 0)
+        val moves = backend.relativeMoveCalls
+        composeRule.onNodeWithTag("microphone-stop").performTouchInput { swipe(center, center - Offset(0f, 160f)) }
+        assertTrue(backend.relativeMoveCalls > moves)
+        assertTrue(mic.state.value is MicrophoneState.Live)
+        assertEquals(4 + backend.relativeMoveCalls, backend.remoteInputCallCount)
+        val beforeStop = backend.remoteInputCallCount
+        composeRule.onNodeWithTag("microphone-stop").performMouseInput { click() }
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(beforeStop, backend.remoteInputCallCount)
+    }
+
+    @Test
+    fun minimalMicrophonePinchAndPanAreLocalEvenWhenOneFingerLingers() {
+        startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        val before = captureTextureTransform()
+        layer.performTouchInput {
+            pinch(
+                start0 = Offset(centerX - 80f, centerY), start1 = Offset(centerX + 80f, centerY),
+                end0 = Offset(centerX - 160f, centerY), end1 = Offset(centerX + 160f, centerY),
+                durationMillis = 700,
+            )
+        }
+        val zoomed = captureTextureTransform()
+        assertEquals(2 * before[Matrix.MSCALE_X], zoomed[Matrix.MSCALE_X], 0.02f)
+        layer.performTouchInput {
+            down(0, Offset(centerX - 100f, centerY))
+            down(1, Offset(centerX + 100f, centerY))
+            updatePointerTo(0, Offset(centerX - 20f, centerY))
+            updatePointerTo(1, Offset(centerX + 180f, centerY))
+            move()
+            advanceEventTime(holdDuration)
+            up(1)
+            moveTo(0, Offset(centerX + 80f, centerY))
+            advanceEventTime(holdDuration)
+            up(0)
+        }
+        val panned = captureTextureTransform()
+        assertEquals(zoomed[Matrix.MSCALE_X], panned[Matrix.MSCALE_X], 0.02f)
+        assertEquals(zoomed[Matrix.MTRANS_X] + 80f, panned[Matrix.MTRANS_X], 1f)
+        assertEquals(0, backend.remoteInputCallCount)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    @Test
+    fun minimalMicrophoneSurvivesActivityRotationAndEscapeKeepsTheStreamLive() {
+        val mic = startMinimalConsole()
+        val live = mic.state.value
+        val original = composeRule.activity
+        val orientation = original.resources.configuration.orientation
+        requestedOrientationToRestore = original.requestedOrientation
+        configurationOrientationToRestore = orientation
+        composeRule.runOnIdle {
+            original.requestedOrientation = if (orientation == Configuration.ORIENTATION_PORTRAIT) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.activity !== original && composeRule.activity.resources.configuration.orientation != orientation
+        }
+        // ComponentActivity has no onCreate content of its own. Reattach the same session.
+        renderConsole(
+            activity = composeRule.activity,
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+        )
+        assertMinimalConsole()
+        composeRule.onNodeWithTag("remote-input-layer").performTouchInput {
+            click()
+            swipe(center, center + Offset(120f, 0f))
+        }
+        assertTrue(backend.relativeMoveCalls > 0)
+        assertEquals(backend.relativeMoveCalls, backend.remoteInputCallCount)
+        composeRule.runOnIdle {
+            val activity = composeRule.activity
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE)))
+        }
+        composeRule.onNodeWithTag("view-navigation-panel").assertIsDisplayed()
+        assertTrue(backend.keyEvents.isEmpty())
+        assertSame(live, mic.state.value)
+        assertEquals(1, mic.starts)
+        assertScreenKeptOn(true)
+        composeRule.onNodeWithTag("microphone-stop").performClick()
+        assertScreenKeptOn(false)
+    }
+
+    @Test
+    fun microphoneFailureAndCancellationRestoreTimeoutAndClearMinimalRequest() {
+        val mic = startMinimalConsole()
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Failure.Connection }
+        composeRule.onNodeWithText("Microphone off").assertIsDisplayed()
+        assertScreenKeptOn(false)
+        composeRule.onNodeWithText("OK").performClick()
+        val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        shortcut.performTouchInput { longClick(durationMillis = holdDuration) }
+        stop.assertContentDescriptionEquals("Cancel microphone setup").performClick()
+        assertScreenKeptOn(false)
+        shortcut.performTouchInput { click() }
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
+        composeRule.onNodeWithTag("view-navigation-panel").assertIsDisplayed()
+        assertScreenKeptOn(true)
+        stop.performTouchInput { click() }
+        assertScreenKeptOn(false)
+        assertEquals(3, mic.starts)
+    }
+
+    @Test
+    fun minimalMicrophoneClosesTheKeyboardAndPreservesTheHiddenPad() {
+        val mic = TestMicrophone()
+        val live = MicrophoneState.Live(MicrophoneMeter())
+        mic.state.value = live
+        renderConsole(features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic))
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithContentDescription("Hide view pad").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.activity.currentFocus?.onCheckIsTextEditor() == true
+        }
+        composeRule.onNodeWithTag("microphone-stop").performTouchInput { longClick(durationMillis = holdDuration) }
+        assertMinimalConsole()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            val decor = composeRule.activity.window.decorView
+            composeRule.activity.currentFocus?.onCheckIsTextEditor() != true &&
+                ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        }
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.onNodeWithContentDescription("Show keyboard").assertIsDisplayed()
+        composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).assertIsDisplayed()
+        assertSame(live, mic.state.value)
+        assertEquals(0, mic.starts)
+        assertTrue(backend.keyEvents.isEmpty())
+        assertScreenKeptOn(true)
+    }
+
     @Test
     fun rememberedMicrophonePromptRequiresExplicitStartAndCanBeRestored() {
         val mic = TestMicrophone()
@@ -1555,23 +1848,7 @@ class ConsoleScreenInstrumentedTest {
             backend.keyEvents,
         )
         assertEquals(0, backend.remoteInputCallCount)
-        // The bright trace leaves the centre line only when PCM data arrives.
-        fun hasSignal(): Boolean {
-            val pixels = signal.captureToImage().asAndroidBitmap()
-            val y = pixels.height / 4
-            return (0 until pixels.width).any { x ->
-                val color = pixels.getPixel(x, y)
-                Color.blue(color) > 110 && Color.blue(color) - Color.red(color) > 22
-            }
-        }
-        assertFalse("No signal before a capture block arrives", hasSignal())
-        repeat(12) {
-            meter.acceptPcm16(java.nio.ByteBuffer.wrap(byteArrayOf(0, 64, 0, -64)), 4)
-            composeRule.mainClock.advanceTimeBy(32)
-        }
-        assertTrue("Incoming audio should change the waveform", hasSignal())
-        composeRule.mainClock.advanceTimeBy(1800)
-        assertFalse("Silence should clear the waveform", hasSignal())
+        assertWaveformFollowsAudio(meter)
         val fit = pad.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
         signal.performTouchInput { doubleClick() }
         assertTrue(fit != pad.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
@@ -3828,6 +4105,7 @@ private class RecordingConsoleBackend : ConsoleBackend, NanoKvmApplianceControls
     var surfaceFillColor: Int? = null
     var absoluteMoveCalls = 0
     var relativeMoveCalls = 0
+    var relativePointer: Boolean? = null
     var mouseButtonCalls = 0
     val mouseButtonEvents = mutableListOf<Pair<MouseButton, Boolean>>()
     val keyEvents = mutableListOf<Pair<RemoteKey, Boolean>>()
@@ -3912,6 +4190,9 @@ private class RecordingConsoleBackend : ConsoleBackend, NanoKvmApplianceControls
     }
     override fun moveAbsolute(x: Int, y: Int, buttons: Set<MouseButton>) {
         absoluteMoveCalls++
+    }
+    override fun selectRelativePointer(relative: Boolean) {
+        relativePointer = relative
     }
     override fun moveRelative(deltaX: Int, deltaY: Int, buttons: Set<MouseButton>) {
         relativeMoveCalls++

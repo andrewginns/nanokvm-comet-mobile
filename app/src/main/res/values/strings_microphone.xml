@@ -2,6 +2,8 @@
 <resources>
     <string name="mic_send">Send microphone</string>
     <string name="mic_short">Mic</string>
+    <string name="mic_minimal">Use minimal microphone mode</string>
+    <string name="mic_minimal_help">Slide to move the pointer. Hold one finger to click or two to right-click. Pinch to zoom. Tap the waveform to stop sharing or use Back to show the controls.</string>
     <string name="mic_confirm_title">Send microphone to %1$s?</string>
     <string name="mic_confirm_body">Your phone’s mic will stream to the computer connected to %1$s. Select Comet Microphone as its input.\n\nTap Stop to end sharing. Leaving the app or disconnecting also stops the mic.</string>
     <string name="mic_dont_show_again">Don’t show again for this Comet</string>

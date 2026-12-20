@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -116,6 +117,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -205,6 +207,7 @@ import org.nanokvm.mobile.ui.input.PointerCaptureState
 import org.nanokvm.mobile.ui.components.PoliteStatus
 import org.nanokvm.mobile.ui.theme.ConsoleMaterialTheme
 import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
+import org.nanokvm.mobile.ui.theme.microphoneGlass
 import org.nanokvm.protocol.NanoKvmCapability
 import org.nanokvm.protocol.NanoKvmCapabilitySupport
 
@@ -484,7 +487,14 @@ internal fun ConsoleScreen(
             controlsExpanded = false
         }
     }
-    ImmersiveModeEffect(immersiveMode)
+    // Minimal mode temporarily borrows the trackpad and full screen. Preserve both user settings.
+    val minimal = microphone?.minimal == true
+    val effectivePointerMode = if (minimal) PointerMode.Trackpad else pointerMode
+    val fullScreen = immersiveMode || minimal
+    fun exitFullScreen() {
+        if (minimal) microphone.exitMinimal() else immersiveMode = false
+    }
+    ImmersiveModeEffect(fullScreen)
     val currentAdministrationDestination = ApprovedAdministrationDestination(
         profileId = profile.id,
         authority = profile.authority,
@@ -672,8 +682,18 @@ internal fun ConsoleScreen(
             observedSensitiveWorkGeneration = sensitiveWorkGeneration
         }
     }
-    LaunchedEffect(pointerMode, session.sessionGeneration, session.connection.isSessionUsable) {
-        if (session.connection.isSessionUsable) input.selectRelativePointer(pointerMode != PointerMode.Direct)
+    LaunchedEffect(minimal) {
+        if (minimal) {
+            keyboardVisible = false
+            controlsExpanded = false
+            if (trackpadDragging) {
+                contextualInput.mouseButton(MouseButton.Left, false)
+                trackpadDragging = false
+            }
+        }
+    }
+    LaunchedEffect(effectivePointerMode, session.sessionGeneration, session.connection.isSessionUsable) {
+        if (session.connection.isSessionUsable) input.selectRelativePointer(effectivePointerMode != PointerMode.Direct)
     }
     LaunchedEffect(pointerCaptureState) {
         if (
@@ -697,7 +717,7 @@ internal fun ConsoleScreen(
     DisposableEffect(hardwareKeyboardEnabled, contextualInput, session.inputReleaseGeneration) {
         onDispose { releaseHardwareKeys() }
     }
-    LaunchedEffect(hardwareKeyboardEnabled, immersiveMode) {
+    LaunchedEffect(hardwareKeyboardEnabled, fullScreen) {
         if (hardwareKeyboardEnabled) consoleFocusRequester.requestFocus()
     }
     LaunchedEffect(
@@ -786,6 +806,7 @@ internal fun ConsoleScreen(
     }
     BackHandler {
         when {
+            minimal -> microphone.exitMinimal()
             pointerMode == PointerMode.Captured ||
                 pointerCaptureState != PointerCaptureState.Idle -> {
                 pointerCaptureController.release(PointerCaptureReleaseReason.Back)
@@ -808,11 +829,12 @@ internal fun ConsoleScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (microphone?.active == true) Modifier.keepScreenOn() else Modifier)
             .onPreviewKeyEvent { event ->
                 val handled = immersiveEscape.onKeyEvent(
                     event = event.nativeKeyEvent,
-                    enabled = immersiveMode,
-                    onEscape = { immersiveMode = false },
+                    enabled = fullScreen,
+                    onEscape = ::exitFullScreen,
                 )
                 if (
                     handled &&
@@ -859,8 +881,8 @@ internal fun ConsoleScreen(
                     Modifier
                 },
             )
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding(),
+            // Keep the margins beside a display cutout touchable in either orientation.
+            .then(if (minimal) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()),
         ) {
         val availableWidth = maxWidth
         val availableHeight = maxHeight
@@ -882,7 +904,7 @@ internal fun ConsoleScreen(
                 }
             }
         } == true
-        val tabletopHinge = contentOrigin?.takeIf { posture.isTabletop }?.let { origin ->
+        val tabletopHinge = contentOrigin?.takeIf { posture.isTabletop && !minimal }?.let { origin ->
             with(density) {
                 posture.separatingHorizontalHingeBounds.firstOrNull {
                     it.right > origin.x && it.left < origin.x + availableWidth.toPx() &&
@@ -917,7 +939,7 @@ internal fun ConsoleScreen(
         val controlsBelowVideo = presentation == ConsoleControlsPresentation.BottomDock ||
             reserveCompactVideo || dockTabletopTools
         // Measure after IME insets. The bottom half of a tabletop fold has its own toolbar.
-        val typing = keyboardVisible && session.connection.isSessionUsable
+        val typing = !minimal && keyboardVisible && session.connection.isSessionUsable
         val compactTyping = typing && !dockTabletopTools && availableHeight < 220.dp
         var extraKeysExpanded by remember(compactTyping) { mutableStateOf(false) }
         val consoleContentState = ConsoleContentState(
@@ -928,7 +950,7 @@ internal fun ConsoleScreen(
             keyboardContextBoundary = keyboardContextBoundary,
             correctionContextKey = correctionContextKey,
             videoSurface = videoSurface,
-            pointerMode = pointerMode,
+            pointerMode = effectivePointerMode,
             pointerCaptureController = pointerCaptureController,
             fitRequest = fitRequest,
             scrollSensitivity = scrollSensitivity,
@@ -941,15 +963,15 @@ internal fun ConsoleScreen(
             extraKeysExpanded = extraKeysExpanded,
             onToggleExtraKeys = { extraKeysExpanded = !extraKeysExpanded },
             keyboardLayout = keyboardLayout,
-            viewNavigationVisible = viewNavigationVisible && !compactTyping && session.connection.isSessionUsable &&
+            viewNavigationVisible = !minimal && viewNavigationVisible && !compactTyping && session.connection.isSessionUsable &&
                 !(controlsExpanded && controlsBelowVideo),
-            quickActionsVisible = !controlsExpanded && !dockTabletopTools && !extraKeysExpanded,
+            quickActionsVisible = !minimal && !controlsExpanded && !dockTabletopTools && !extraKeysExpanded,
             showQuickActionLabels = !compactWidth &&
                 availableHeight.value >= COMPACT_PORTRAIT_MIN_HEIGHT_DP &&
                 LocalDensity.current.fontScale < LARGE_TEXT_LAYOUT_FONT_SCALE,
             viewportCommand = viewportCommand,
-            immersiveMode = immersiveMode,
-            onExitImmersive = { immersiveMode = false },
+            immersiveMode = fullScreen,
+            onExitImmersive = ::exitFullScreen,
             onKeyboard = toggleKeyboard,
             onKeyboardLayoutChange = {
                 keyboardLayout = it
@@ -1115,7 +1137,7 @@ internal fun ConsoleScreen(
                         ConsoleMainContent(consoleContentState) {
                             if (!dockTabletopTools) keyboardContent(consoleContentState)
                         }
-                        if (microphone?.active == true && !compactTyping && controlsExpanded &&
+                        if (microphone?.active == true && !minimal && !compactTyping && controlsExpanded &&
                             !consoleContentState.viewNavigationVisible
                         ) {
                             MicrophoneControl(
@@ -1759,6 +1781,9 @@ private fun ConsoleBody(
                 remoteHeight = session.remoteHeight,
                 inputGeneration = session.sessionGeneration,
                 inputEnabled = session.connection.isSessionUsable,
+                minimalTrackpadIndicator = if (microphone?.minimal == true) {
+                    { MinimalMicrophoneIndicator(microphone) }
+                } else null,
                 videoSurfaceGeneration = session.videoSurfaceGeneration,
                 pointerMode = pointerMode,
                 pointerCaptureController = pointerCaptureController,
@@ -1770,7 +1795,7 @@ private fun ConsoleBody(
                 keyboardVisible = keyboardVisible,
                 viewportCommand = viewportCommand,
                 navigationSignal = microphone?.meter?.let { meter ->
-                    @Composable { MicrophoneWaveform(meter, Modifier.fillMaxWidth().height(52.dp)) }
+                    @Composable { MicrophoneWaveform(meter, Modifier.fillMaxWidth().height(42.dp)) }
                 },
                 expandedNavigationAction = {
                     if (quickActionsVisible) {
@@ -1795,9 +1820,7 @@ private fun ConsoleBody(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     microphone?.meter?.let { meter ->
-                        Surface(shape = CircleShape, color = consoleColors.controlSurface) {
-                            MicrophoneWaveform(meter, Modifier.padding(horizontal = 12.dp).size(144.dp, 32.dp))
-                        }
+                        MicrophoneWaveform(meter, Modifier.microphoneGlass().padding(10.dp, 5.dp).size(144.dp, 24.dp))
                     }
                     shortcutBar()
                 }
@@ -1920,7 +1943,7 @@ private fun ConsoleBody(
                     }
                 }
             }
-            if (session.connection.isSessionUsable && !compactTyping) Column(
+            if (session.connection.isSessionUsable && !compactTyping && microphone?.minimal != true) Column(
                 modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -2087,11 +2110,10 @@ private fun ConsoleKeyboardContent(state: ConsoleContentState) {
 
 @Composable
 private fun CompactMicrophone(mic: MicrophoneAction, showSignal: Boolean) {
-    Surface(shape = CircleShape, color = LocalConsoleColorScheme.current.controlSurfaceElevated) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (showSignal && mic.meter != null) {
-                MicrophoneWaveform(mic.meter, Modifier.padding(start = 12.dp, end = 4.dp).size(76.dp, 32.dp))
-            }
+    if (showSignal && mic.meter != null) {
+        MicrophoneControl(mic, expanded = false)
+    } else {
+        Surface(shape = CircleShape, color = LocalConsoleColorScheme.current.controlSurfaceElevated) {
             MicrophoneShortcut(mic, showLabel = false)
         }
     }
@@ -2275,7 +2297,7 @@ private fun ConsoleQuickActions(
 }
 
 @Composable
-internal fun ConsoleQuickAction(
+private fun ConsoleQuickAction(
     icon: ImageVector,
     visibleLabel: String?,
     actionDescription: String,
@@ -2809,6 +2831,8 @@ private fun ConsoleControlContent(
                 microphone.onClick,
                 modifier = Modifier.testTag("console-microphone-action"),
                 enabled = microphone.active || session.connection.isSessionUsable,
+                onLongClick = microphone.onLongClick,
+                onLongClickLabel = stringResource(R.string.mic_minimal),
             )
         }
         SheetToggle(
@@ -3281,6 +3305,8 @@ private fun SheetAction(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
     val contentColor = if (enabled) consoleColors.onSurface else consoleColors.onSurfaceMuted
@@ -3288,7 +3314,13 @@ private fun SheetAction(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel,
+            )
             .semantics {
                 contentDescription = label
                 if (!enabled) disabled()

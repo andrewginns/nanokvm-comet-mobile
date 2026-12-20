@@ -9,6 +9,9 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+- In Comet, hold **Mic** for a minimal view with a live waveform. Slide to move the pointer, hold one or two fingers to click or right-click, and pinch to zoom. Tap the waveform to stop sharing or press **Back** to restore controls while sharing continues.
+- The same live waveform and coral stop button appear in the normal console. The screen stays awake whenever Comet’s microphone is active.
+
 ### NanoKVM Mobile 0.3.29 (39) and Comet Mobile 0.1.12 (14)
 
 - Hold **Backspace** on the floating bar to keep deleting. Lift your finger to stop.

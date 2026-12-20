@@ -18,9 +18,9 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.delay
 import org.nanokvm.mobile.runtime.MicrophoneMeter
-import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
 
 // The newest peak rises in the centre. Older levels travel to both ends in under a second.
 private const val HISTORY_SIZE = 22
@@ -28,7 +28,6 @@ private const val PEAK_INTERVAL_MS = 40L
 
 @Composable
 internal fun MicrophoneWaveform(meter: MicrophoneMeter, modifier: Modifier = Modifier) {
-    val mint = LocalConsoleColorScheme.current.active
     var levels by remember(meter) { mutableStateOf(FloatArray(HISTORY_SIZE)) }
     LaunchedEffect(meter) {
         while (true) {
@@ -50,29 +49,31 @@ internal fun MicrophoneWaveform(meter: MicrophoneMeter, modifier: Modifier = Mod
     Spacer(
         modifier.testTag("microphone-waveform").drawWithCache {
             val light = Brush.horizontalGradient(
-                0f to mint.copy(alpha = 0.2f),
-                0.12f to mint,
-                0.43f to Color(0xFF8CE6FF),
-                0.72f to Color(0xFF97A9FF),
-                0.9f to Color(0xFFC9A3FF),
-                1f to Color(0xFFC9A3FF).copy(alpha = 0.2f),
+                0f to Color(0x0082FFD1),
+                0.13f to Color(0xFF82FFD1),
+                0.5f to Color(0xFF8EEAFF),
+                0.72f to Color(0xFF9DC0FF),
+                0.88f to Color(0xFFB9A2FF),
+                1f to Color(0x00B9A2FF),
             )
             val trace = Path()
             val echo = Path()
-            val glow = Stroke(8.dp.toPx())
-            val soft = Stroke(4.dp.toPx())
-            val line = Stroke(1.8.dp.toPx())
-            val fine = Stroke(1.25.dp.toPx())
+            // Feather the light close to the trace without blurring the video underneath.
+            val halo = Array(6) { Stroke((12 - it * 1.8f).dp.toPx()) }
+            val line = Stroke(1.4.dp.toPx())
+            val fine = Stroke(0.85.dp.toPx())
             val half = HISTORY_SIZE - 1
             val step = size.width / (2 * half)
             val mid = size.height / 2
-            // Two rounded contours with different crests. Only the captured signal supplies height.
-            fun contour(halfPeriod: Double) = FloatArray(half + 1) { i ->
-                val t = i.toFloat() / half
-                mid * 0.94f * (1f - t * t) * cos(i * PI / halfPeriod).toFloat()
+            // Two staggered crests taper into the ends. The signal alone supplies their height.
+            val crest = FloatArray(half * 2 + 1)
+            val reflection = FloatArray(half * 2 + 1)
+            for (i in crest.indices) {
+                val t = (i - half).toFloat() / half
+                val amplitude = mid * 0.87f * (1f - t * t)
+                crest[i] = amplitude * sin(t * 2 * PI).toFloat()
+                reflection[i] = amplitude * cos(t * 2.25 * PI).toFloat()
             }
-            val crest = contour(3.8)
-            val reflection = contour(4.6)
             onDrawBehind {
                 // Read state in the draw phase so microphone activity never recomposes the console.
                 val samples = levels
@@ -88,8 +89,8 @@ internal fun MicrophoneWaveform(meter: MicrophoneMeter, modifier: Modifier = Mod
                     val midpoint = x - step * 0.5f
                     val peak = samples[age]
                     val trailing = samples[(age + 1).coerceAtMost(half)]
-                    val y = mid - crest[age] * (peak * 0.8f + trailing * 0.2f)
-                    val reflected = mid + reflection[age] * (peak * 0.26f + trailing * 0.42f)
+                    val y = mid - crest[i] * (peak * 0.8f + trailing * 0.2f)
+                    val reflected = mid + reflection[i] * (peak * 0.26f + trailing * 0.42f)
                     // Midpoint joins give both segments the same tangent, even on a sharp peak.
                     trace.quadraticTo(x - step, lastY, midpoint, (lastY + y) * 0.5f)
                     echo.quadraticTo(x - step, lastEcho, midpoint, (lastEcho + reflected) * 0.5f)
@@ -98,9 +99,11 @@ internal fun MicrophoneWaveform(meter: MicrophoneMeter, modifier: Modifier = Mod
                 }
                 trace.lineTo(size.width, mid)
                 echo.lineTo(size.width, mid)
-                drawPath(trace, light, alpha = 0.08f, style = glow)
-                drawPath(trace, light, alpha = 0.2f, style = soft)
-                drawPath(echo, light, alpha = 0.60f, style = fine)
+                halo.forEachIndexed { i, stroke ->
+                    drawPath(trace, light, alpha = 0.015f + i * i * 0.005f, style = stroke)
+                }
+                drawPath(echo, light, alpha = 0.11f, style = halo.last())
+                drawPath(echo, light, alpha = 0.45f, style = fine)
                 drawPath(trace, light, style = line)
             }
         },

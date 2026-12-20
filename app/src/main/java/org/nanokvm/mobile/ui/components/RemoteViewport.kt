@@ -82,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
@@ -89,6 +90,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -118,9 +120,11 @@ import org.nanokvm.mobile.ui.input.PointerCaptureController
 import org.nanokvm.mobile.ui.input.PointerCaptureHost
 import org.nanokvm.mobile.ui.input.PointerCaptureReleaseReason
 import org.nanokvm.mobile.ui.input.RelativeMotionAccumulator
+import org.nanokvm.mobile.ui.input.detectMinimalTrackpadGestures
 import org.nanokvm.mobile.ui.input.dispatchTo
 import org.nanokvm.mobile.ui.input.routeExternalMouseInput
 import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
+import org.nanokvm.mobile.ui.theme.microphoneGlass
 import org.nanokvm.mobile.ui.viewport.FloatPoint
 import org.nanokvm.mobile.ui.viewport.FloatRect
 import org.nanokvm.mobile.ui.viewport.FloatSize
@@ -162,6 +166,7 @@ fun RemoteViewport(
     pointerCaptureController: PointerCaptureController? = null,
     onZoomChanged: (Float) -> Unit = {},
     onViewportScaleChanged: (ViewportScaleMode, Float) -> Unit = { _, _ -> },
+    minimalTrackpadIndicator: (@Composable () -> Unit)? = null,
     navigationSignal: (@Composable () -> Unit)? = null,
     expandedNavigationAction: @Composable () -> Unit = {},
     navigationActions: @Composable () -> Unit = {},
@@ -472,61 +477,24 @@ fun RemoteViewport(
             }
 
             // Keep the video surface attached while input is unavailable.
-            if (inputEnabled) Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("remote-input-layer")
-                    .semantics {
-                        contentDescription = remotePointerDescription
-                        customActions = listOf(
-                            CustomAccessibilityAction(movePointerLeftLabel) {
-                                movePointerForAccessibility(-ACCESSIBILITY_POINTER_STEP, 0)
+            if (inputEnabled) {
+                val touchInput = if (minimalTrackpadIndicator != null) {
+                    val haptics = LocalHapticFeedback.current
+                    Modifier.pointerInput(inputGeneration, remoteWidth, remoteHeight, input, videoSurfaceGeneration) {
+                        detectMinimalTrackpadGestures(
+                            onMove = { x, y -> input.moveRelative(x, y) },
+                            onClick = { button ->
+                                clickCurrentCursor(button)
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             },
-                            CustomAccessibilityAction(movePointerRightLabel) {
-                                movePointerForAccessibility(ACCESSIBILITY_POINTER_STEP, 0)
-                            },
-                            CustomAccessibilityAction(movePointerUpLabel) {
-                                movePointerForAccessibility(0, -ACCESSIBILITY_POINTER_STEP)
-                            },
-                            CustomAccessibilityAction(movePointerDownLabel) {
-                                movePointerForAccessibility(0, ACCESSIBILITY_POINTER_STEP)
-                            },
-                            CustomAccessibilityAction(clickPointerLabel) {
-                                clickPointerForAccessibility(MouseButton.Left)
-                            },
-                            CustomAccessibilityAction(rightClickPointerLabel) {
-                                clickPointerForAccessibility(MouseButton.Right)
+                            onTransform = { focus, pan, zoom ->
+                                val view = displayedView()
+                                val scaled = if (zoom == 1f) view else view.zoomBy(zoom, FloatPoint(focus.x, focus.y))
+                                setView(scaled.panBy(FloatPoint(pan.x, pan.y)))
                             },
                         )
                     }
-                    .pointerInput(
-                        input,
-                        inputGeneration,
-                        pointerMode,
-                        remoteWidth,
-                        remoteHeight,
-                        normalizedScrollSensitivity,
-                    ) {
-                        val router = ExternalPointerInputRouter(
-                            mode = when (pointerMode) {
-                                PointerMode.Direct -> ExternalPointerRoutingMode.Absolute
-                                PointerMode.Trackpad,
-                                PointerMode.Captured,
-                                -> ExternalPointerRoutingMode.Relative
-                            },
-                            scrollSensitivity = normalizedScrollSensitivity,
-                            mapAbsolutePosition = { position ->
-                                displayedView().screenToRemote(
-                                    FloatPoint(position.x, position.y),
-                                )?.toHidAbsolute(remoteWidth, remoteHeight)?.let { hid ->
-                                    ExternalAbsolutePosition(hid.x, hid.y)
-                                }
-                            },
-                        )
-                        routeExternalMouseInput(router) { command ->
-                            command.dispatchTo(input)
-                        }
-                    }
+                } else Modifier
                     .pointerInput(
                         inputGeneration,
                         pointerMode,
@@ -602,8 +570,77 @@ fun RemoteViewport(
                         } finally {
                             finishDrag()
                         }
-                    },
-            )
+                    }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("remote-input-layer")
+                        .semantics {
+                            contentDescription = remotePointerDescription
+                            customActions = listOf(
+                                CustomAccessibilityAction(movePointerLeftLabel) {
+                                    movePointerForAccessibility(-ACCESSIBILITY_POINTER_STEP, 0)
+                                },
+                                CustomAccessibilityAction(movePointerRightLabel) {
+                                    movePointerForAccessibility(ACCESSIBILITY_POINTER_STEP, 0)
+                                },
+                                CustomAccessibilityAction(movePointerUpLabel) {
+                                    movePointerForAccessibility(0, -ACCESSIBILITY_POINTER_STEP)
+                                },
+                                CustomAccessibilityAction(movePointerDownLabel) {
+                                    movePointerForAccessibility(0, ACCESSIBILITY_POINTER_STEP)
+                                },
+                                CustomAccessibilityAction(clickPointerLabel) {
+                                    clickPointerForAccessibility(MouseButton.Left)
+                                },
+                                CustomAccessibilityAction(rightClickPointerLabel) {
+                                    clickPointerForAccessibility(MouseButton.Right)
+                                },
+                            )
+                        }
+                        .then(if (minimalTrackpadIndicator != null) touchInput else Modifier),
+                ) {
+                    // Touch slides can start on the indicator. Keep hardware mouse routing behind
+                    // it so clicking Stop with a mouse can never click the remote computer.
+                    Box(Modifier.matchParentSize()
+                        .pointerInput(
+                            input,
+                            inputGeneration,
+                            pointerMode,
+                            remoteWidth,
+                            remoteHeight,
+                            normalizedScrollSensitivity,
+                        ) {
+                            val router = ExternalPointerInputRouter(
+                                mode = when (pointerMode) {
+                                    PointerMode.Direct -> ExternalPointerRoutingMode.Absolute
+                                    PointerMode.Trackpad,
+                                    PointerMode.Captured,
+                                    -> ExternalPointerRoutingMode.Relative
+                                },
+                                scrollSensitivity = normalizedScrollSensitivity,
+                                mapAbsolutePosition = { position ->
+                                    displayedView().screenToRemote(
+                                        FloatPoint(position.x, position.y),
+                                    )?.toHidAbsolute(remoteWidth, remoteHeight)?.let { hid ->
+                                        ExternalAbsolutePosition(hid.x, hid.y)
+                                    }
+                                },
+                            )
+                            routeExternalMouseInput(router) { command ->
+                                command.dispatchTo(input)
+                            }
+                        }
+                        .then(if (minimalTrackpadIndicator == null) touchInput else Modifier),
+                    )
+                    if (minimalTrackpadIndicator != null) {
+                        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
+                            minimalTrackpadIndicator()
+                        }
+                    }
+                }
+            }
 
             if (inputEnabled) pointerCaptureController?.let { controller ->
                 PointerCaptureHost(
@@ -871,8 +908,11 @@ private fun ViewNavigationPad(
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                         .height(56.dp)
-                        .background(consoleColors.controlSurfaceElevated, CircleShape)
-                        .border(1.dp, consoleColors.outline, CircleShape),
+                        .then(
+                            if (signal != null) Modifier.microphoneGlass()
+                            else Modifier.background(consoleColors.controlSurfaceElevated, CircleShape)
+                                .border(1.dp, consoleColors.outline, CircleShape),
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(

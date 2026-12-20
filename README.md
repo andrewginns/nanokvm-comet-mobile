@@ -65,9 +65,18 @@ Tap the mic beside the keyboard shortcut or choose **Controls → Send microphon
 
 Check **Don’t show again for this Comet** before starting to skip the confirmation next time. To bring it back, turn on **Controls → Confirm before sharing microphone**. Android may still ask for microphone permission.
 
-The pan bar shows the phone’s input level. Drag, pinch and double-tap still work over the waveform.
+The screen stays awake while the microphone is active. The pan bar shows the phone’s input level. Drag, pinch and double-tap still work over the waveform.
 
 Tap the red stop button to end sharing. Leaving the app or disconnecting also stops the mic. Sharing stays off when you reconnect.
+
+#### Minimal mode
+
+Hold **Mic** to start sharing with just the video and a small waveform. If you’re already sharing, hold **Stop** to switch modes without interrupting the stream. You can lift your finger once the hold registers.
+
+- Slide one finger anywhere to move the remote pointer. A quick tap leaves it alone.
+- Hold one finger still to click at the pointer. Hold two fingers still to right-click.
+- Pinch to zoom or move two fingers together to pan the video.
+- Tap the waveform to stop sharing. Press **Back** or **Esc** to bring the controls back and keep sharing.
 
 ### When the keyboard can’t type a character
 
