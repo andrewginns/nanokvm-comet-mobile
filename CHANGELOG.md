@@ -9,8 +9,11 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.30 (40) and Comet Mobile 0.1.13 (15)
+
 - In Comet, hold **Mic** for a minimal view with a live waveform. Slide to move the pointer, hold one or two fingers to click or right-click, and pinch to zoom. Tap the waveform to stop sharing or press **Back** to restore controls while sharing continues.
-- The same live waveform and coral stop button appear in the normal console. The screen stays awake whenever Comet’s microphone is active.
+- In Comet’s normal console, the live waveform sits beside a coral stop button. The screen stays awake whenever the microphone is active.
+- NanoKVM includes the shared trackpad changes. Its usual tap, long-press and zoom gestures stay the same.
 
 ### NanoKVM Mobile 0.3.29 (39) and Comet Mobile 0.1.12 (14)
 
