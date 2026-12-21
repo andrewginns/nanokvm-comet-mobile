@@ -173,6 +173,7 @@ import org.nanokvm.mobile.runtime.ConsoleMessage
 import org.nanokvm.mobile.runtime.isSessionUsable
 import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.Phase3Surface
 import org.nanokvm.mobile.runtime.NanoKvmOfflineUpdateGateway
@@ -215,6 +216,7 @@ private sealed interface ConsoleOverlay {
     data object None : ConsoleOverlay
     data object VideoSettings : ConsoleOverlay
     data object ScrollSettings : ConsoleOverlay
+    data object MicrophoneShortcuts : ConsoleOverlay
     data object PowerMenu : ConsoleOverlay
     data object MoreMenu : ConsoleOverlay
     data object DeviceInfo : ConsoleOverlay
@@ -258,6 +260,7 @@ private val ConsoleOverlay.saveableCode: Int
         ConsoleOverlay.Automation -> 10
         ConsoleOverlay.OperatorTools -> 11
         ConsoleOverlay.PicoClaw -> 12
+        ConsoleOverlay.MicrophoneShortcuts -> 13
     }
 
 private fun Int.toConsoleOverlay(): ConsoleOverlay = when (this) {
@@ -273,10 +276,12 @@ private fun Int.toConsoleOverlay(): ConsoleOverlay = when (this) {
     10 -> ConsoleOverlay.Automation
     11 -> ConsoleOverlay.OperatorTools
     12 -> ConsoleOverlay.PicoClaw
+    13 -> ConsoleOverlay.MicrophoneShortcuts
     else -> ConsoleOverlay.None
 }
 
 private fun ConsoleOverlay.dismissSessionBoundOverlay(): ConsoleOverlay = when (this) {
+    ConsoleOverlay.MicrophoneShortcuts,
     ConsoleOverlay.VirtualMedia,
     ConsoleOverlay.WakeOnLan,
     ConsoleOverlay.DeviceInfo,
@@ -316,6 +321,8 @@ internal fun ConsoleScreen(
     onShowPanBarInstructionsChange: (Boolean) -> Unit = {},
     skipMicrophoneConfirmation: Boolean = false,
     onSkipMicrophoneConfirmationChange: (Boolean) -> Unit = {},
+    minimalModeShortcuts: MinimalModeShortcuts = MinimalModeShortcuts.Default,
+    onMinimalModeShortcutsChange: (MinimalModeShortcuts) -> Unit = {},
     mjpegFrameDetectionEnabled: Boolean = false,
     onMjpegFrameDetectionEnabledChange: (Boolean) -> Unit,
     passwordChangeInProgress: Boolean = false,
@@ -387,6 +394,7 @@ internal fun ConsoleScreen(
             ConsoleOverlay.OperatorTools -> operatorControls != null
             ConsoleOverlay.Administration -> administrationControls != null
             ConsoleOverlay.PicoClaw -> picoClawControls != null
+            ConsoleOverlay.MicrophoneShortcuts -> features.microphone != null
             else -> true
         }
         if (!available) overlay = ConsoleOverlay.None
@@ -483,6 +491,11 @@ internal fun ConsoleScreen(
             connected = session.connection.isSessionUsable,
             skipConfirmation = skipMicrophoneConfirmation,
             onSkipConfirmationChange = onSkipMicrophoneConfirmationChange,
+            shortcuts = minimalModeShortcuts,
+            onEditShortcuts = {
+                controlsExpanded = false
+                overlay = ConsoleOverlay.MicrophoneShortcuts
+            },
         ) {
             controlsExpanded = false
         }
@@ -684,6 +697,7 @@ internal fun ConsoleScreen(
     }
     LaunchedEffect(minimal) {
         if (minimal) {
+            keyboardContextBoundary.invalidate()
             keyboardVisible = false
             controlsExpanded = false
             if (trackpadDragging) {
@@ -1280,6 +1294,16 @@ internal fun ConsoleScreen(
                 overlay = ConsoleOverlay.None
             },
         )
+    }
+    if (microphone != null && overlay == ConsoleOverlay.MicrophoneShortcuts) {
+        // Keep the editor outside the panel that changes between a sheet and a rail on rotation.
+        key(currentCoreDestination) {
+            MinimalModeShortcutEditor(
+                shortcuts = minimalModeShortcuts,
+                onSave = onMinimalModeShortcutsChange,
+                dismiss = { overlay = ConsoleOverlay.None },
+            )
+        }
     }
     if (overlay == ConsoleOverlay.ScrollSettings) {
         ScrollSettingsDialog(
@@ -2939,6 +2963,7 @@ private fun ConsoleControlContent(
             Modifier.padding(horizontal = 12.dp),
         )
         if (microphone != null) {
+            MinimalModeShortcutSetting(microphone)
             Box(Modifier.padding(horizontal = 12.dp)) {
                 SettingsSwitch(
                     title = stringResource(R.string.mic_confirm_setting),

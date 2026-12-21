@@ -4,6 +4,24 @@
     <string name="mic_short">Mic</string>
     <string name="mic_minimal">Use minimal microphone mode</string>
     <string name="mic_minimal_help">Slide to move the pointer. Hold one finger to click or two to right-click. Pinch to zoom. Tap the waveform to stop sharing or use Back to show the controls.</string>
+    <string name="mic_shortcuts_title">Minimal mode shortcuts</string>
+    <string name="mic_shortcuts_summary">On entry · %1$s\nOn exit · %2$s</string>
+    <string name="mic_shortcuts_none">Off</string>
+    <string name="mic_shortcuts_intro">Send keys to this computer when minimal mode starts or ends. Leave a field blank to send nothing.</string>
+    <string name="mic_shortcuts_enter">On entry</string>
+    <string name="mic_shortcuts_exit">On exit</string>
+    <plurals name="mic_shortcuts_format">
+        <item quantity="one">Use + for keys pressed together, like Ctrl+Shift+Space. Enter up to %1$d press.</item>
+        <item quantity="other">Use + for keys pressed together and commas between presses, like Ctrl+K, Ctrl+S. Send up to %1$d presses, %2$d ms apart.</item>
+    </plurals>
+    <plurals name="mic_shortcuts_invalid">
+        <item quantity="one">Enter %1$d key or combination, like Ctrl+Space.</item>
+        <item quantity="other">Enter up to %1$d keys or combinations, like Ctrl+Space or Esc, Esc.</item>
+    </plurals>
+    <string name="mic_shortcuts_clear_entry">Clear entry shortcut</string>
+    <string name="mic_shortcuts_clear_exit">Clear exit shortcut</string>
+    <string name="mic_shortcuts_reset">Restore defaults</string>
+    <string name="mic_shortcuts_save">Save</string>
     <string name="mic_confirm_title">Send microphone to %1$s?</string>
     <string name="mic_confirm_body">Your phone’s mic will stream to the computer connected to %1$s. Select Comet Microphone as its input.\n\nTap Stop to end sharing. Leaving the app or disconnecting also stops the mic.</string>
     <string name="mic_dont_show_again">Don’t show again for this Comet</string>

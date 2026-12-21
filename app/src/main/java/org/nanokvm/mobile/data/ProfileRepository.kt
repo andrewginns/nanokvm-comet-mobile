@@ -1,10 +1,13 @@
 package org.nanokvm.mobile.data
 
 import org.nanokvm.mobile.DeviceTarget
+import org.nanokvm.mobile.runtime.KeySequence
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import android.content.Context
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -27,6 +30,8 @@ import kotlinx.serialization.json.Json
 
 private val profileStorageCorruptedKey = booleanPreferencesKey("profile_storage_corrupted")
 private const val MIC_PROMPT_PREFIX = "skip_microphone_confirmation_"
+private const val MIC_SHORTCUTS_PREFIX = "minimal_mic_shortcuts_"
+private fun micShortcutsPreference(profileId: String) = stringPreferencesKey(MIC_SHORTCUTS_PREFIX + profileId)
 private fun micPromptPreference(profileId: String) = stringPreferencesKey(MIC_PROMPT_PREFIX + profileId)
 
 /**
@@ -36,6 +41,16 @@ private fun micPromptPreference(profileId: String) = stringPreferencesKey(MIC_PR
 internal fun HostProfile.microphonePromptKey(): String {
     val destination = listOf(id, baseUrl, username, trustedCertificateSha256.orEmpty()).joinToString("\u0000")
     return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(destination.encodeToByteArray()))
+}
+
+// Store only the approved destination fingerprint and canonical key names, never raw editor text.
+private fun decodeShortcuts(record: String): Pair<String, MinimalModeShortcuts> {
+    val parts = record.split('\n', limit = 3)
+    val enter = parts.getOrNull(1)?.let(KeySequence::parse)
+    val exit = parts.getOrNull(2)?.let(KeySequence::parse)
+    return parts.first() to if (enter != null && exit != null) {
+        MinimalModeShortcuts(enter, exit)
+    } else MinimalModeShortcuts.Disabled
 }
 
 internal val profilePreferencesCorruptionHandler: ReplaceFileCorruptionHandler<Preferences> =
@@ -54,6 +69,7 @@ sealed interface ProfileCatalogState {
         val reconnectOnLaunch: Boolean = false,
         val lastConnectedProfileId: String? = null,
         val skippedMicrophonePrompts: Set<String> = emptySet(),
+        val minimalModeShortcuts: Map<String, MinimalModeShortcuts> = emptyMap(),
     ) : ProfileCatalogState
     data object Corrupted : ProfileCatalogState
     data object Unavailable : ProfileCatalogState
@@ -67,6 +83,7 @@ interface ProfilesRepository {
     suspend fun setReconnectOnLaunch(enabled: Boolean)
     suspend fun recordConnectedProfile(profileId: String)
     suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean)
+    suspend fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts)
 }
 
 class ProfileRepository internal constructor(
@@ -97,6 +114,9 @@ class ProfileRepository internal constructor(
                 skippedMicrophonePrompts = profiles.mapNotNullTo(mutableSetOf()) {
                     preferences[micPromptPreference(it.id)]
                 },
+                minimalModeShortcuts = profiles.mapNotNull {
+                    preferences[micShortcutsPreference(it.id)]?.let(::decodeShortcuts)
+                }.toMap(),
             )
         }
         .catch { error ->
@@ -114,10 +134,12 @@ class ProfileRepository internal constructor(
             val current = decodeForWrite(preferences).toMutableList()
             val index = current.indexOfFirst { it.id == profile.id }
             val prompt = micPromptPreference(profile.id)
-            if (preferences[prompt] != null &&
+            val shortcuts = micShortcutsPreference(profile.id)
+            if ((preferences[prompt] != null || preferences[shortcuts] != null) &&
                 current.getOrNull(index)?.microphonePromptKey() != profile.microphonePromptKey()
             ) {
                 preferences.remove(prompt)
+                preferences.remove(shortcuts)
             }
             if (index >= 0) current[index] = profile else current += profile
             preferences[profilesKey] = ProfileCodec.encode(current)
@@ -130,6 +152,7 @@ class ProfileRepository internal constructor(
             val remaining = decodeForWrite(preferences).filterNot { it.id == profileId }
             preferences[profilesKey] = ProfileCodec.encode(remaining)
             preferences.remove(micPromptPreference(profileId))
+            preferences.remove(micShortcutsPreference(profileId))
             if (preferences[lastConnectedProfileKey] == profileId) {
                 preferences.remove(lastConnectedProfileKey)
             }
@@ -141,8 +164,9 @@ class ProfileRepository internal constructor(
         dataStore.edit { preferences ->
             preferences.remove(profileStorageCorruptedKey)
             preferences.remove(lastConnectedProfileKey)
-            preferences.asMap().keys.filter { it.name.startsWith(MIC_PROMPT_PREFIX) }
-                .forEach { preferences.remove(it) }
+            preferences.asMap().keys.filter {
+                it.name.startsWith(MIC_PROMPT_PREFIX) || it.name.startsWith(MIC_SHORTCUTS_PREFIX)
+            }.forEach { preferences.remove(it) }
             preferences[profilesKey] = ProfileCodec.encode(emptyList())
         }
         Unit
@@ -166,20 +190,35 @@ class ProfileRepository internal constructor(
     }
 
     override suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) =
-        withContext(ioDispatcher) {
-            dataStore.edit { preferences ->
-                val saved = decodeForWrite(preferences).firstOrNull { it.id == profile.id } ?: return@edit
-                if (saved.baseUrl != profile.baseUrl || saved.username != profile.username) return@edit
-                // A changed certificate can be approved for just this connection. Bind the
-                // choice to the approved leaf without replacing the saved certificate.
-                if (saved.trustedCertificateSha256 != null && profile.trustedCertificateSha256 == null) return@edit
-                val key = micPromptPreference(profile.id)
-                val destination = profile.microphonePromptKey()
-                if (skip) preferences[key] = destination
-                else if (preferences[key] == destination) preferences.remove(key)
-            }
-            Unit
+        editMicrophonePreferences(profile) { preferences, destination ->
+            val key = micPromptPreference(profile.id)
+            if (skip) preferences[key] = destination
+            else if (preferences[key] == destination) preferences.remove(key)
         }
+
+    override suspend fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts) =
+        editMicrophonePreferences(profile) { preferences, destination ->
+            val key = micShortcutsPreference(profile.id)
+            if (shortcuts == MinimalModeShortcuts.Default) {
+                if (preferences[key]?.substringBefore('\n') == destination) preferences.remove(key)
+            } else {
+                preferences[key] = listOf(destination, shortcuts.enter.label, shortcuts.exit.label).joinToString("\n")
+            }
+        }
+
+    private suspend fun editMicrophonePreferences(
+        profile: HostProfile,
+        edit: (MutablePreferences, String) -> Unit,
+    ) = withContext(ioDispatcher) {
+        dataStore.edit { preferences ->
+            val saved = decodeForWrite(preferences).firstOrNull { it.id == profile.id } ?: return@edit
+            if (saved.baseUrl != profile.baseUrl || saved.username != profile.username) return@edit
+            // Bind a temporary choice to the approved leaf without replacing the saved pin.
+            if (saved.trustedCertificateSha256 != null && profile.trustedCertificateSha256 == null) return@edit
+            edit(preferences, profile.microphonePromptKey())
+        }
+        Unit
+    }
 
     private fun decodeForWrite(preferences: Preferences): List<HostProfile> {
         if (preferences[profileStorageCorruptedKey] == true) {

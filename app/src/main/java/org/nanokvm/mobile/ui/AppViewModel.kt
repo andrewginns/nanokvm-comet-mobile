@@ -25,6 +25,7 @@ import org.nanokvm.mobile.clipboard.ClipboardPayload
 import org.nanokvm.mobile.data.AppSettings
 import org.nanokvm.mobile.data.AppSettingsStore
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.data.DEFAULT_QUICK_ZOOM_PERCENT
 import org.nanokvm.mobile.data.DEFAULT_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.ThemeMode
@@ -116,6 +117,7 @@ data class AppUiState(
     val reconnectOnLaunch: Boolean = false,
     val savedPasswordProfileIds: Set<String> = emptySet(),
     val skippedMicrophonePrompts: Set<String> = emptySet(),
+    val minimalModeShortcuts: Map<String, MinimalModeShortcuts> = emptyMap(),
     val scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
     val quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
     val showPanBarInstructions: Boolean = false,
@@ -320,6 +322,11 @@ class AppViewModel internal constructor(
         persistConsoleDefault { profilesRepository.setSkipMicrophoneConfirmation(profile, skip) }
     }
 
+    fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts) {
+        if ((mutableState.value.screen as? AppScreen.Console)?.profile != profile) return
+        persistConsoleDefault { profilesRepository.setMinimalModeShortcuts(profile, shortcuts) }
+    }
+
     private fun persistConsoleDefault(write: suspend AppSettingsStore.() -> Unit) {
         viewModelScope.launch {
             try {
@@ -395,6 +402,7 @@ class AppViewModel internal constructor(
                                 profileCatalogResolved = true,
                                 reconnectOnLaunch = catalog.reconnectOnLaunch,
                                 skippedMicrophonePrompts = catalog.skippedMicrophonePrompts,
+                                minimalModeShortcuts = catalog.minimalModeShortcuts,
                                 savedPasswordProfileIds = credentialIds,
                                 profileStorageIssue = null,
                                 profileStorageBusy = false,
@@ -407,6 +415,7 @@ class AppViewModel internal constructor(
                             profileCatalogResolved = true,
                             savedPasswordProfileIds = emptySet(),
                             skippedMicrophonePrompts = emptySet(),
+                            minimalModeShortcuts = emptyMap(),
                             profileStorageIssue = ProfileStorageIssue.Corrupted,
                             profileStorageBusy = false,
                         )
@@ -417,6 +426,7 @@ class AppViewModel internal constructor(
                             profileCatalogResolved = true,
                             savedPasswordProfileIds = emptySet(),
                             skippedMicrophonePrompts = emptySet(),
+                            minimalModeShortcuts = emptyMap(),
                             profileStorageIssue = ProfileStorageIssue.Unavailable,
                             profileStorageBusy = false,
                         )

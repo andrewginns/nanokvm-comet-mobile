@@ -13,8 +13,50 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.nanokvm.mobile.runtime.KeySequence
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 
 class ProfileRepositoryFailureTest {
+    @Test fun shortcutsFollowOnlyTheApprovedDestinationAndForgetEditedOrRemovedTargets() = runTest {
+        val store = FakePreferencesDataStore()
+        val repository = ProfileRepository(store)
+        val desk = HostProfile.Default.copy(id = "desk")
+        val other = desk.copy(id = "other")
+        val custom = MinimalModeShortcuts(KeySequence.parse("Ctrl+1, F6")!!, KeySequence.Empty)
+        suspend fun stored() = (ProfileRepository(store).profiles.first() as ProfileCatalogState.Ready)
+            .minimalModeShortcuts
+
+        repository.upsert(desk)
+        repository.upsert(other)
+        assertTrue(stored().isEmpty())
+        repository.setMinimalModeShortcuts(desk, custom)
+        repository.setMinimalModeShortcuts(other, MinimalModeShortcuts.Disabled)
+        repository.upsert(desk.copy(name = "Studio"))
+        assertEquals(mapOf(
+            desk.microphonePromptKey() to custom,
+            other.microphonePromptKey() to MinimalModeShortcuts.Disabled,
+        ), stored())
+        repository.setMinimalModeShortcuts(other, MinimalModeShortcuts.Default)
+        repository.setMinimalModeShortcuts(desk.copy(host = "192.0.2.100"), MinimalModeShortcuts.Disabled)
+        assertEquals(mapOf(desk.microphonePromptKey() to custom), stored())
+
+        val once = desk.copy(trustedCertificateSha256 = List(32) { "CD" }.joinToString(":"))
+        repository.setMinimalModeShortcuts(once, custom)
+        assertEquals(mapOf(once.microphonePromptKey() to custom), stored())
+        repository.upsert(desk.copy(username = "changed"))
+        repository.upsert(desk)
+        assertTrue(stored().isEmpty())
+        repository.setMinimalModeShortcuts(desk, custom)
+        repository.delete(desk.id)
+        repository.setMinimalModeShortcuts(desk, custom)
+        repository.upsert(desk)
+        assertTrue(stored().isEmpty())
+        repository.setMinimalModeShortcuts(desk, MinimalModeShortcuts.Disabled)
+        repository.reset()
+        repository.upsert(desk)
+        assertTrue(stored().isEmpty())
+    }
+
     @Test
     fun `mic confirmation is remembered only for the selected profile and can be restored`() = runTest {
         val store = FakePreferencesDataStore()

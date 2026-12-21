@@ -339,7 +339,7 @@ internal sealed interface MicrophoneState {
     /** A fresh identity prevents a delayed Android result from starting a different attempt. */
     class PermissionRequest : MicrophoneState
     data object Connecting : MicrophoneState
-    class Live(val meter: MicrophoneMeter) : MicrophoneState
+    class Live(val meter: MicrophoneMeter, val minimal: Boolean = false) : MicrophoneState
     enum class Failure : MicrophoneState {
         UsbDisabled, UsbApplying, UsbUnavailable, PermissionDenied, Capture, Connection, TimedOut,
     }
@@ -347,7 +347,9 @@ internal sealed interface MicrophoneState {
 
 internal interface MicrophoneControls {
     val state: StateFlow<MicrophoneState>
-    fun start(destination: ApprovedCoreDestination)
+    fun start(destination: ApprovedCoreDestination, minimal: MinimalModeShortcuts? = null)
+    fun enterMinimal(destination: ApprovedCoreDestination, shortcuts: MinimalModeShortcuts)
+    fun exitMinimal(live: MicrophoneState.Live, stopSharing: Boolean)
     fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean)
     fun stop()
 }

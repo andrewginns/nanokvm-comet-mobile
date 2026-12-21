@@ -30,19 +30,24 @@ internal class MicrophoneCaptureFailure : IOException()
 internal class CometMicrophone(
     private val scope: CoroutineScope,
     private val lock: Any,
+    private val sendKeys: (KeySequence) -> Unit = {},
     private val newStream: (ApprovedCoreDestination) -> CometMicStream?,
 ) : MicrophoneControls {
     private val status = MutableStateFlow<MicrophoneState>(MicrophoneState.Off)
     override val state = status.asStateFlow()
     private val singleSender = Mutex()
     private var stream: CometMicStream? = null
+    private var owner: ApprovedCoreDestination? = null
+    private var requested: MinimalModeShortcuts? = null
     private var job: Job? = null
     private var permission: CompletableDeferred<Boolean>? = null
 
-    override fun start(destination: ApprovedCoreDestination) = synchronized(lock) {
+    override fun start(destination: ApprovedCoreDestination, minimal: MinimalModeShortcuts?) = synchronized(lock) {
         if (stream != null) return@synchronized
         val attempt = newStream(destination) ?: return@synchronized
         stream = attempt
+        owner = destination
+        requested = minimal
         status.value = MicrophoneState.Checking
         job = scope.launch {
             val result = try {
@@ -64,6 +69,8 @@ internal class CometMicrophone(
             synchronized(lock) {
                 if (stream === attempt) {
                     stream = null
+                    owner = null
+                    requested = null
                     permission = null
                     job = null
                     status.value = result
@@ -95,10 +102,36 @@ internal class CometMicrophone(
         }
         attempt.send { meter ->
             synchronized(lock) {
-                if (stream === attempt) status.value = MicrophoneState.Live(meter)
+                if (stream === attempt && status.value == MicrophoneState.Connecting) showLive(meter)
             }
         }
         return Failure.Connection
+    }
+
+    // Keep mode and the paired shortcuts with this stream, outside the Activity lifecycle.
+    private fun showLive(meter: MicrophoneMeter) {
+        val shortcuts = requested
+        status.value = MicrophoneState.Live(meter, minimal = shortcuts != null)
+        shortcuts?.let { sendKeys(it.enter) }
+    }
+
+    override fun enterMinimal(destination: ApprovedCoreDestination, shortcuts: MinimalModeShortcuts) {
+        synchronized(lock) {
+            if (destination != owner || requested != null) return
+            requested = shortcuts
+            // A long press during setup must still wait for the first live callback.
+            (status.value as? MicrophoneState.Live)?.let { showLive(it.meter) }
+        }
+    }
+
+    override fun exitMinimal(live: MicrophoneState.Live, stopSharing: Boolean) {
+        synchronized(lock) {
+            if (status.value !== live || !live.minimal) return
+            val shortcuts = requested ?: return
+            requested = null
+            if (stopSharing) stop() else status.value = MicrophoneState.Live(live.meter)
+            sendKeys(shortcuts.exit)
+        }
     }
 
     override fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean) {
@@ -111,8 +144,11 @@ internal class CometMicrophone(
     }
 
     override fun stop() = synchronized(lock) {
+        // Retirement, backgrounding and cancelled setup are never keyboard gestures.
         stream?.mute()
         stream = null
+        owner = null
+        requested = null
         permission = null
         job?.cancel()
         job = null

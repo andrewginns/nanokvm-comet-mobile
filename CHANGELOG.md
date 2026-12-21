@@ -9,6 +9,11 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### Comet Mobile 0.1.14 (16)
+
+- Entering minimal mode sends **Ctrl+Shift+Space** to the connected computer once the microphone is live. Leaving with **Back**, **Esc** or the waveform sends **Esc** twice, 180 ms apart. Using the mic in the standard view sends no automatic keys.
+- Open **Controls → Minimal mode shortcuts** to change or clear either sequence for this Comet. The confirmation prompt shows the selected keys. Rotation, cancellation, connection loss and app backgrounding do not trigger shortcuts.
+
 ### NanoKVM Mobile 0.3.30 (40) and Comet Mobile 0.1.13 (15)
 
 - In Comet, hold **Mic** for a minimal view with a live waveform. Slide to move the pointer, hold one or two fingers to click or right-click, and pinch to zoom. Tap the waveform to stop sharing or press **Back** to restore controls while sharing continues.

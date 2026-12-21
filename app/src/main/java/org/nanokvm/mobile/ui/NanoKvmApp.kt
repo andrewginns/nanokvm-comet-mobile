@@ -63,6 +63,7 @@ import org.nanokvm.mobile.R
 import org.nanokvm.mobile.clipboard.ClipboardGateway
 import org.nanokvm.mobile.data.HostProfile
 import org.nanokvm.mobile.data.microphonePromptKey
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.security.CredentialAuthenticator
 import org.nanokvm.mobile.ui.components.ConnectionPulse
 import org.nanokvm.mobile.ui.screens.CertificateReviewScreen
@@ -218,6 +219,14 @@ fun NanoKvmApp(
                         onSkipMicrophoneConfirmationChange = {
                             viewModel.setSkipMicrophoneConfirmation(screen.profile, it)
                         },
+                        minimalModeShortcuts = when {
+                            state.profileStorageIssue != null -> MinimalModeShortcuts.Disabled
+                            state.minimalModeShortcuts.isEmpty() -> MinimalModeShortcuts.Default
+                            else -> state.minimalModeShortcuts[remember(screen.profile) {
+                                screen.profile.microphonePromptKey()
+                            }] ?: MinimalModeShortcuts.Default
+                        },
+                        onMinimalModeShortcutsChange = { viewModel.setMinimalModeShortcuts(screen.profile, it) },
                         scrollSensitivity = state.scrollSensitivity,
                         quickZoomPercent = state.quickZoomPercent,
                         onQuickZoomPercentChange = viewModel::setQuickZoomPercent,

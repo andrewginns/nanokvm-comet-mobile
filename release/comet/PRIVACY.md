@@ -20,6 +20,8 @@ Comet Mobile negotiates an encrypted, send-only WebRTC audio connection using th
 
 The app keeps the screen awake while the microphone is active. It computes the waveform locally from outgoing microphone levels and keeps these levels in memory only while sharing. Tap the red stop button to end sharing. In minimal mode, tap the small waveform to stop sharing. Back or Escape restores the controls and leaves the mic on. Sharing ends when the app enters the background, the session disconnects or the audio connection fails. Reconnecting leaves the microphone off.
 
+Entering minimal mode sends **Ctrl+Shift+Space** to the focused window on the computer once the mic is live. Tapping the waveform or pressing **Back** or **Esc** in minimal mode sends **Esc** twice. You can edit or disable each sequence under **Controls → Minimal mode shortcuts**. Comet Mobile stores the key names in its private profile preferences for the approved address, login and certificate. Removing the profile clears them. The app sends no automatic shortcut on normal microphone use, rotation, cancelled setup, backgrounding or disconnection.
+
 While the mic is live, the **Backspace** and **Enter** buttons beside Stop send keyboard input to the connected computer. Use them with the same care as the remote keyboard. Enter can submit a message or run a command in the focused window.
 
 ## Console and shared text

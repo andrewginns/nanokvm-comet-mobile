@@ -124,6 +124,7 @@ import org.nanokvm.mobile.runtime.KeyboardLayout
 import org.nanokvm.mobile.runtime.MicrophoneControls
 import org.nanokvm.mobile.runtime.MicrophoneMeter
 import org.nanokvm.mobile.runtime.MicrophoneState
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.NanoKvmDeviceStatus
 import org.nanokvm.mobile.runtime.NanoKvmNetworkInterfaceStatus
@@ -1235,13 +1236,33 @@ class ConsoleScreenInstrumentedTest {
     private inner class TestMicrophone : MicrophoneControls {
         override val state = MutableStateFlow<MicrophoneState>(MicrophoneState.Off)
         var starts = 0
-        override fun start(destination: ApprovedCoreDestination) {
+        var requested: MinimalModeShortcuts? = null
+        val exits = mutableListOf<Boolean>()
+        override fun start(destination: ApprovedCoreDestination, minimal: MinimalModeShortcuts?) {
             assertEquals(ApprovedCoreDestination(profile.id, profile.authority, 7L), destination)
             starts++
+            requested = minimal
             state.value = MicrophoneState.Checking
         }
+        override fun enterMinimal(destination: ApprovedCoreDestination, shortcuts: MinimalModeShortcuts) {
+            requested = shortcuts
+            (state.value as? MicrophoneState.Live)?.let { goLive(it.meter) }
+        }
+        fun goLive(meter: MicrophoneMeter = MicrophoneMeter()) {
+            state.value = MicrophoneState.Live(meter, minimal = requested != null)
+        }
+        override fun exitMinimal(live: MicrophoneState.Live, stopSharing: Boolean) {
+            assertSame(state.value, live)
+            assertTrue(live.minimal)
+            requested = null
+            exits += stopSharing
+            if (stopSharing) stop() else goLive(live.meter)
+        }
         override fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean) = Unit
-        override fun stop() { state.value = MicrophoneState.Off }
+        override fun stop() {
+            requested = null
+            state.value = MicrophoneState.Off
+        }
     }
 
     private val holdDuration get() = android.view.ViewConfiguration.getLongPressTimeout() + 200L
@@ -1298,7 +1319,8 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("microphone-quick-action").performTouchInput { longClick(durationMillis = holdDuration) }
         composeRule.runOnIdle {
             assertEquals(1, mic.starts)
-            mic.state.value = MicrophoneState.Live(MicrophoneMeter())
+            assertEquals(MinimalModeShortcuts.Default, mic.requested)
+            mic.goLive()
         }
         assertMinimalConsole()
         return mic
@@ -1326,27 +1348,30 @@ class ConsoleScreenInstrumentedTest {
         stop.assertContentDescriptionEquals("Cancel microphone setup")
         composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).assertDoesNotExist()
         assertScreenKeptOn(true)
-        val live = MicrophoneState.Live(MicrophoneMeter())
-        composeRule.runOnIdle { mic.state.value = live }
+        val live = MicrophoneMeter()
+        assertEquals(MinimalModeShortcuts.Default, mic.requested)
+        composeRule.runOnIdle { mic.goLive(live) }
         assertMinimalConsole()
-        assertWaveformFollowsAudio(live.meter)
+        assertWaveformFollowsAudio(live)
         assertEquals(true, backend.relativePointer)
         composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         pad.assertIsDisplayed()
-        assertSame(live, mic.state.value)
+        assertSame(live, (mic.state.value as MicrophoneState.Live).meter)
         assertEquals(false, backend.relativePointer)
+        assertEquals(listOf(false), mic.exits)
         assertScreenKeptOn(true)
 
         // Holding the live shortcut reuses this stream. A normal tap on the small waveform ends it.
         stop.performTouchInput { longClick(durationMillis = holdDuration) }
         assertMinimalConsole()
-        assertSame(live, mic.state.value)
+        assertSame(live, (mic.state.value as MicrophoneState.Live).meter)
         assertEquals(1, mic.starts)
         composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).performTouchInput { click() }
         shortcut.assertIsDisplayed()
         pad.assertIsDisplayed()
         assertScreenKeptOn(false)
         assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(listOf(false, true), mic.exits)
         assertEquals(0, backend.remoteInputCallCount)
         assertEquals(1, backend.attachSurfaceCalls)
     }
@@ -1446,7 +1471,7 @@ class ConsoleScreenInstrumentedTest {
     @Test
     fun minimalMicrophoneSurvivesActivityRotationAndEscapeKeepsTheStreamLive() {
         val mic = startMinimalConsole()
-        val live = mic.state.value
+        val live = (mic.state.value as MicrophoneState.Live).meter
         val original = composeRule.activity
         val orientation = original.resources.configuration.orientation
         requestedOrientationToRestore = original.requestedOrientation
@@ -1478,7 +1503,8 @@ class ConsoleScreenInstrumentedTest {
         }
         composeRule.onNodeWithTag("view-navigation-panel").assertIsDisplayed()
         assertTrue(backend.keyEvents.isEmpty())
-        assertSame(live, mic.state.value)
+        assertSame(live, (mic.state.value as MicrophoneState.Live).meter)
+        assertEquals(listOf(false), mic.exits)
         assertEquals(1, mic.starts)
         assertScreenKeptOn(true)
         composeRule.onNodeWithTag("microphone-stop").performClick()
@@ -1509,8 +1535,8 @@ class ConsoleScreenInstrumentedTest {
     @Test
     fun minimalMicrophoneClosesTheKeyboardAndPreservesTheHiddenPad() {
         val mic = TestMicrophone()
-        val live = MicrophoneState.Live(MicrophoneMeter())
-        mic.state.value = live
+        val live = MicrophoneMeter()
+        mic.goLive(live)
         renderConsole(features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic))
         composeRule.onNodeWithTag("console-controls-action").performClick()
         composeRule.onNodeWithContentDescription("Hide view pad").performScrollTo().performClick()
@@ -1529,10 +1555,81 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithContentDescription("Show keyboard").assertIsDisplayed()
         composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
         composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).assertIsDisplayed()
-        assertSame(live, mic.state.value)
+        assertSame(live, (mic.state.value as MicrophoneState.Live).meter)
         assertEquals(0, mic.starts)
         assertTrue(backend.keyEvents.isEmpty())
         assertScreenKeptOn(true)
+    }
+
+    @Test
+    fun minimalModeEditorKeepsAnUnsavedShortcutAcrossRotation() {
+        val mic = TestMicrophone()
+        val shortcuts = mutableStateOf(MinimalModeShortcuts.Default)
+        val features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic)
+        renderConsole(features = features, shortcuts = shortcuts)
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithTag("microphone-shortcuts").performScrollTo().performClick()
+        composeRule.onNodeWithTag("microphone-shortcuts-entry").performTextReplacement("Ctrl+K, Ctrl+S")
+        val original = composeRule.activity
+        val orientation = original.resources.configuration.orientation
+        requestedOrientationToRestore = original.requestedOrientation
+        configurationOrientationToRestore = orientation
+        composeRule.runOnIdle {
+            original.requestedOrientation = if (orientation == Configuration.ORIENTATION_PORTRAIT) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.activity !== original && composeRule.activity.resources.configuration.orientation != orientation
+        }
+        renderConsole(activity = composeRule.activity, features = features, shortcuts = shortcuts)
+        composeRule.onNodeWithTag("microphone-shortcuts-entry").assertTextContains("Ctrl+K, Ctrl+S")
+        assertEquals(MinimalModeShortcuts.Default, shortcuts.value)
+        composeRule.onNodeWithTag("microphone-shortcuts-save").performClick()
+        assertEquals("Ctrl+K, Ctrl+S", shortcuts.value.enter.label)
+        assertTrue(backend.keyEvents.isEmpty())
+        assertEquals(0, mic.starts)
+    }
+
+    @Test
+    fun minimalModeEditorValidatesSavesAndRestoresWithoutSendingKeys() {
+        val mic = TestMicrophone()
+        val shortcuts = mutableStateOf(MinimalModeShortcuts.Default)
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            shortcuts = shortcuts,
+        )
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        val edit = composeRule.onNodeWithTag("microphone-shortcuts")
+        val entry = composeRule.onNodeWithTag("microphone-shortcuts-entry")
+        val exit = composeRule.onNodeWithTag("microphone-shortcuts-exit")
+        val save = composeRule.onNodeWithTag("microphone-shortcuts-save")
+        edit.performScrollTo().performClick()
+        entry.assertTextContains("Ctrl+Shift+Space").performTextReplacement("Ctrl+")
+        save.assertIsNotEnabled()
+        entry.performTextReplacement("Alt+F9, Ctrl+K")
+        exit.assertTextContains("Esc, Esc")
+        composeRule.onNodeWithContentDescription("Clear exit shortcut").performScrollTo().performClick()
+        save.assertIsEnabled().performClick()
+        assertEquals("Alt+F9, Ctrl+K", shortcuts.value.enter.label)
+        assertEquals("", shortcuts.value.exit.label)
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        edit.performScrollTo().performClick()
+        composeRule.onNodeWithText("Restore defaults").performScrollTo().performClick()
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertEquals("Alt+F9, Ctrl+K", shortcuts.value.enter.label)
+        composeRule.onNodeWithTag("microphone-quick-action").performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.onNodeWithText("On entry · Alt+F9, Ctrl+K", substring = true).assertExists()
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        assertEquals(shortcuts.value, mic.requested)
+        composeRule.onNodeWithTag("microphone-stop").performClick()
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        edit.performScrollTo().performClick()
+        composeRule.onNodeWithText("Restore defaults").performScrollTo().performClick()
+        save.performClick()
+        assertEquals(MinimalModeShortcuts.Default, shortcuts.value)
+        assertTrue(backend.keyEvents.isEmpty())
+        assertTrue(mic.exits.isEmpty())
     }
 
     @Test
@@ -1898,6 +1995,7 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("microphone-quick-action").assertDoesNotExist()
         composeRule.onNodeWithTag("console-controls-action").performClick()
         composeRule.onNodeWithText("Confirm before sharing microphone").assertDoesNotExist()
+        composeRule.onNodeWithTag("microphone-shortcuts").assertDoesNotExist()
         val slider = composeRule.onNodeWithTag("quick-zoom-slider").performScrollTo()
         slider.performSemanticsAction(SemanticsActions.SetProgress) { it(87f) }
         composeRule.onNodeWithText("87%").performScrollTo().assertIsDisplayed()
@@ -3902,6 +4000,7 @@ class ConsoleScreenInstrumentedTest {
         onQuickZoomPercentChange: (Int) -> Unit = {},
         showPanBarInstructions: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
         skipMicrophoneConfirmation: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
+        shortcuts: androidx.compose.runtime.MutableState<MinimalModeShortcuts> = mutableStateOf(MinimalModeShortcuts.Default),
     ) {
         val console: @Composable () -> Unit = {
             ConsoleScreen(
@@ -3921,6 +4020,8 @@ class ConsoleScreenInstrumentedTest {
                 onShowPanBarInstructionsChange = { showPanBarInstructions.value = it },
                 skipMicrophoneConfirmation = skipMicrophoneConfirmation.value,
                 onSkipMicrophoneConfirmationChange = { skipMicrophoneConfirmation.value = it },
+                minimalModeShortcuts = shortcuts.value,
+                onMinimalModeShortcutsChange = { shortcuts.value = it },
                 mjpegFrameDetectionEnabled = mjpegFrameDetectionEnabled,
                 onMjpegFrameDetectionEnabledChange = onMjpegFrameDetectionEnabledChange,
                 onPasswordChange = { _, _, password, _ -> password.fill('\u0000') },

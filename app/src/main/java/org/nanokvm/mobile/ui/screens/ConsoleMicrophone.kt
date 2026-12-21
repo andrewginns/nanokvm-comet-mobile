@@ -76,6 +76,7 @@ import org.nanokvm.mobile.runtime.MicrophoneControls
 import org.nanokvm.mobile.runtime.MicrophoneMeter
 import org.nanokvm.mobile.runtime.MicrophoneState
 import org.nanokvm.mobile.runtime.MicrophoneState.Failure
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
 import org.nanokvm.mobile.ui.theme.microphoneGlass
 
@@ -91,6 +92,8 @@ internal class MicrophoneAction(
     val exitMinimal: () -> Unit,
     val skipConfirmation: Boolean,
     val onSkipConfirmationChange: (Boolean) -> Unit,
+    val shortcuts: MinimalModeShortcuts,
+    val onEditShortcuts: () -> Unit,
 ) {
     val icon: ImageVector get() = if (active) Icons.Default.MicOff else Icons.Default.Mic
 }
@@ -106,28 +109,27 @@ internal fun microphoneAction(
     connected: Boolean,
     skipConfirmation: Boolean,
     onSkipConfirmationChange: (Boolean) -> Unit,
+    shortcuts: MinimalModeShortcuts,
+    onEditShortcuts: () -> Unit,
     closePanel: () -> Unit,
 ): MicrophoneAction {
     val current by controls.state.collectAsStateWithLifecycle()
     val state = current
-    val meter = (state as? MicrophoneState.Live)?.meter
+    val live = state as? MicrophoneState.Live
+    val meter = live?.meter
     val active = state != MicrophoneState.Off && state !is Failure
     var confirmation by remember(controls, destination, connected) { mutableStateOf<MicPresentation?>(null) }
-    // Rotation can restore the presentation of an ongoing attempt, never permission to start one.
-    var minimalRequested by rememberSaveable(controls, destination, connected) { mutableStateOf(false) }
-    LaunchedEffect(active) {
-        if (!active) minimalRequested = false
-    }
     fun start(presentation: MicPresentation) {
-        minimalRequested = presentation == MicPresentation.Minimal
-        controls.start(destination)
+        controls.start(destination, shortcuts.takeIf { presentation == MicPresentation.Minimal })
     }
     fun request(presentation: MicPresentation) {
         closePanel()
         when {
+            live?.minimal == true && presentation == MicPresentation.Standard ->
+                controls.exitMinimal(live, stopSharing = true)
             active && presentation == MicPresentation.Standard -> controls.stop()
             !connected -> return
-            active -> minimalRequested = true
+            active -> controls.enterMinimal(destination, shortcuts)
             skipConfirmation -> start(presentation)
             else -> confirmation = presentation
         }
@@ -144,6 +146,14 @@ internal fun microphoneAction(
                     Text(stringResource(R.string.mic_confirm_body, destination.authority))
                     if (presentation == MicPresentation.Minimal) {
                         Text(stringResource(R.string.mic_minimal_help), Modifier.padding(top = 12.dp))
+                        if (shortcuts != MinimalModeShortcuts.Disabled) {
+                            Text(
+                                shortcutSummary(shortcuts),
+                                Modifier.padding(top = 12.dp),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                     Row(
                         Modifier
@@ -232,7 +242,7 @@ internal fun microphoneAction(
     return MicrophoneAction(
         active = active,
         meter = meter,
-        minimal = connected && minimalRequested && meter != null,
+        minimal = connected && live?.minimal == true,
         destination = target,
         label = stringResource(when {
             meter != null -> R.string.mic_stop
@@ -248,9 +258,11 @@ internal fun microphoneAction(
         }),
         onClick = { request(MicPresentation.Standard) },
         onLongClick = { request(MicPresentation.Minimal) },
-        exitMinimal = { minimalRequested = false },
+        exitMinimal = { if (live != null) controls.exitMinimal(live, stopSharing = false) },
         skipConfirmation = skipConfirmation,
         onSkipConfirmationChange = onSkipConfirmationChange,
+        shortcuts = shortcuts,
+        onEditShortcuts = onEditShortcuts,
     )
 }
 

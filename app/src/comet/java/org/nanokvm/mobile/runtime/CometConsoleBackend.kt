@@ -53,7 +53,12 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val state = MutableStateFlow(BackendSession(supportsManualResolution = false))
     override val session = state.asStateFlow()
-    private val microphone = CometMicrophone(scope, lock) { destination ->
+    private val microphone = CometMicrophone(scope, lock, sendKeys = { sequence ->
+        // Mic transitions and retirement share this lock. Enqueue only on the live socket.
+        if (!closed && foreground && negotiated && state.value.connection.isSessionUsable) {
+            input?.sendSequence(sequence)
+        }
+    }) { destination ->
         val selected = profile
         val target = client
         if (!closed && foreground && selected != null && target != null && negotiated &&

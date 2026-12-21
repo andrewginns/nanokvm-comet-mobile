@@ -1,6 +1,7 @@
 package org.nanokvm.mobile.runtime
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -10,6 +11,63 @@ import org.nanokvm.protocol.CometHid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CometInputTest {
+    @Test fun shortcutsAreOrderedAndEscapesAreDistinctEvenWithMoreInputQueued() = runTest {
+        val sent = mutableListOf<Pair<Long, String>>()
+        val input = CometInput(this, Any(), { sent.add(testScheduler.currentTime to it.hex()) }, {}, { throw it }, {}, {})
+        val keys = MinimalModeShortcuts.Default
+        input.sendSequence(keys.enter)
+        input.sendSequence(keys.exit)
+        input.tap(RemoteKey.Tab, RemoteTextEditContext())
+        runCurrent()
+        fun key(code: String, down: Boolean, time: Long = 0) = time to CometHid.key(code, down).hex()
+        val first = listOf(
+            key("ControlLeft", true), key("ShiftLeft", true), key("Space", true),
+            key("Space", false), key("ShiftLeft", false), key("ControlLeft", false),
+            key("Escape", true), key("Escape", false),
+        )
+        assertEquals(first, sent)
+        advanceTimeBy(179)
+        runCurrent()
+        assertEquals(first, sent)
+        advanceUntilIdle()
+        assertEquals(first + listOf(
+            key("Escape", true, 180), key("Escape", false, 180),
+            key("Tab", true, 180), key("Tab", false, 180),
+        ), sent)
+        input.retire()
+    }
+
+    @Test fun releaseOrRetirementBetweenTapsCancelsTheRemainder() = runTest {
+        for (retire in listOf(false, true)) {
+            val sent = mutableListOf<String>()
+            val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})
+            input.sendSequence(MinimalModeShortcuts.Default.exit)
+            advanceTimeBy(80)
+            if (retire) input.retire() else input.release()
+            advanceUntilIdle()
+            assertEquals(listOf(CometHid.key("Escape", true).hex(), CometHid.key("Escape", false).hex()), sent)
+            input.retire()
+        }
+    }
+
+    @Test fun sequencesNeverStealAHeldKeyOrInheritAnExtraModifier() = runTest {
+        val sent = mutableListOf<String>()
+        val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})
+        input.key(RemoteKey.RightAlt, true)
+        input.sendSequence(MinimalModeShortcuts.Default.enter)
+        input.sendSequence(MinimalModeShortcuts.Default.exit)
+        input.key(RemoteKey.RightAlt, false)
+        input.sendSequence(KeySequence.Empty)
+        input.sendSequence(KeySequence.parse("Ctrl+1, Shift+F9")!!)
+        advanceUntilIdle()
+        assertEquals(listOf(
+            "AltRight" to true, "AltRight" to false,
+            "ControlLeft" to true, "Digit1" to true, "Digit1" to false, "ControlLeft" to false,
+            "ShiftLeft" to true, "F9" to true, "F9" to false, "ShiftLeft" to false,
+        ).map { (code, down) -> CometHid.key(code, down).hex() }, sent)
+        input.retire()
+    }
+
     @Test fun toolbarTapsSendOnePairAndNeverReleaseAPhysicallyHeldKey() = runTest {
         val sent = mutableListOf<String>()
         val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})

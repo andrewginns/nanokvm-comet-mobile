@@ -53,6 +53,7 @@ import org.nanokvm.mobile.runtime.ConsoleBackend
 import org.nanokvm.mobile.runtime.NanoKvmApplianceControls
 import org.nanokvm.mobile.runtime.ConsoleMessage
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.NanoKvmAdministrationAccountSnapshot
 import org.nanokvm.mobile.runtime.NanoKvmAdministrationError
@@ -108,6 +109,29 @@ class AppViewModelTest {
 
         assertEquals(listOf(2.5f), settings.savedSensitivities)
         assertEquals(2.5f, viewModel.state.value.scrollSensitivity)
+    }
+
+    @Test
+    fun minimalModeShortcutsOnlyWriteForTheCurrentConsole() = runTest(dispatcher) {
+        val desk = HostProfile.Default
+        val other = desk.copy(id = "other")
+        val repository = FakeProfilesRepository(ProfileCatalogState.Ready(listOf(desk, other)))
+        val viewModel = viewModel(repository, FakeSavedCredentials(), FakeConsoleBackend())
+        advanceUntilIdle()
+        viewModel.setMinimalModeShortcuts(desk, MinimalModeShortcuts.Disabled)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.minimalModeShortcuts.isEmpty())
+        connectConsole(viewModel, desk)
+        viewModel.setMinimalModeShortcuts(desk, MinimalModeShortcuts.Disabled)
+        viewModel.setMinimalModeShortcuts(other, MinimalModeShortcuts.Default)
+        advanceUntilIdle()
+        val expected = mapOf(desk.microphonePromptKey() to MinimalModeShortcuts.Disabled)
+        assertEquals(expected, viewModel.state.value.minimalModeShortcuts)
+        viewModel.disconnect()
+        advanceUntilIdle()
+        viewModel.setMinimalModeShortcuts(desk, MinimalModeShortcuts.Default)
+        advanceUntilIdle()
+        assertEquals(expected, viewModel.state.value.minimalModeShortcuts)
     }
 
     @Test
@@ -1594,6 +1618,13 @@ private class FakeProfilesRepository(
     override suspend fun setReconnectOnLaunch(enabled: Boolean) {
         val catalog = mutableProfiles.value as ProfileCatalogState.Ready
         mutableProfiles.value = catalog.copy(reconnectOnLaunch = enabled)
+    }
+
+    override suspend fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts) {
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        mutableProfiles.value = catalog.copy(
+            minimalModeShortcuts = catalog.minimalModeShortcuts + (profile.microphonePromptKey() to shortcuts),
+        )
     }
 
     override suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) {

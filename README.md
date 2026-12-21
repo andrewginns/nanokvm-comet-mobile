@@ -78,6 +78,10 @@ Hold **Mic** to start sharing with just the video and a small waveform. If you�
 - Pinch to zoom or move two fingers together to pan the video.
 - Tap the waveform to stop sharing. Press **Back** or **Esc** to bring the controls back and keep sharing.
 
+Entering minimal mode sends **Ctrl+Shift+Space** once the microphone is live. Each of the three ways to leave sends **Esc** twice, 180 ms apart. Check which window has focus on the computer first. A normal tap on **Mic**, rotation, cancelled setup, leaving the app or connection loss sends no shortcut.
+
+In **Controls → Minimal mode shortcuts**, edit either sequence for this Comet. Use **+** for keys held together and commas for up to four successive presses, such as `Ctrl+K, Ctrl+S`. Clear a field to disable that shortcut. Tap **Save** to apply your changes. **Restore defaults** fills in the original sequences. The app skips automatic keys while a key is held or a clipboard transfer is in progress.
+
 ### When the keyboard can’t type a character
 
 The clipboard editor checks the entire draft against the selected US or UK keyboard. You can edit the first unsupported character at the position shown. For a copied file reference, keeping just the path may be enough.

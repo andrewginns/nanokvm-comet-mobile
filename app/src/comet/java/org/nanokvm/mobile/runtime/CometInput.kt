@@ -100,6 +100,23 @@ internal class CometInput(
         } }
     }
 
+    /** One queue entry prevents user input from splitting a sequence. Never hold a key across a delay. */
+    fun sendSequence(sequence: KeySequence) {
+        if (sequence.chords.isEmpty() || synchronized(lock) { pasteActive }) return
+        enqueue { owner ->
+            for ((index, chord) in sequence.chords.withIndex()) {
+                if (index != 0) delay(KeySequence.INTERVAL_MS)
+                val sent = runCurrent(owner) {
+                    // Never combine an automatic shortcut with a physical or latched modifier.
+                    if (keys.isNotEmpty()) return@enqueue
+                    chord.forEach { keyNow(it.webCode(), true) }
+                    chord.asReversed().forEach { keyNow(it.webCode(), false) }
+                }
+                if (!sent) return@enqueue
+            }
+        }
+    }
+
     fun mouseButton(button: MouseButton, down: Boolean) {
         enqueue { owner -> runCurrent(owner) { buttonNow(button.webName(), down) } }
     }
