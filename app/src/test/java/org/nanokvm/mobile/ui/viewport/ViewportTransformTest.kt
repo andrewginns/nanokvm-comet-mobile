@@ -9,6 +9,35 @@ import org.junit.Test
 
 class ViewportTransformTest {
     @Test
+    fun `keyboard resize keeps fitted pixels at the same scale until explicitly refitted`() {
+        val start = ViewportTransform.fit(1920, 1080, FloatSize(1200f, 600f))
+        val accessory = start.withViewportPreservingCenter(FloatSize(1200f, 510f), keyboardVisible = true)
+        val typing = accessory.withViewportPreservingCenter(FloatSize(1200f, 240f), keyboardVisible = true)
+
+        assertEquals(start.contentScale, accessory.contentScale, 0f)
+        assertEquals(start.contentScale, typing.contentScale, 0f)
+        assertEquals(start.contentRect.width, typing.contentRect.width, 0.01f)
+        assertEquals(typing.fitScale, typing.fit().contentScale, 0f)
+        assertTrue(typing.fit().contentScale < typing.contentScale)
+
+        val closed = typing.withViewportPreservingCenter(start.viewport)
+        assertEquals(start.contentScale, closed.contentScale, 0f)
+        assertEquals(typing.fitScale, closed.withViewportPreservingCenter(typing.viewport).contentScale, 0f)
+        val rotated = typing.withViewportPreservingCenter(FloatSize(600f, 1200f), keyboardVisible = true)
+        assertEquals(rotated.fitScale, rotated.contentScale, 0f)
+    }
+
+    @Test
+    fun `zoom chosen while typing survives keyboard dismissal`() {
+        val start = ViewportTransform.fit(1920, 1080, FloatSize(1200f, 600f))
+        val typing = start.withViewportPreservingCenter(FloatSize(1200f, 240f), keyboardVisible = true)
+        val zoomed = typing.zoomBy(1.25f, FloatPoint(600f, 120f))
+        val closed = zoomed.withViewportPreservingCenter(start.viewport)
+        assertEquals(start.contentScale * 1.25f, closed.contentScale, 0.001f)
+        assertEquals(start.contentScale, closed.fit().contentScale, 0f)
+    }
+
+    @Test
     fun `fit preserves aspect ratio and centers letterbox`() {
         val transform = ViewportTransform.fit(
             remoteWidth = 1920,

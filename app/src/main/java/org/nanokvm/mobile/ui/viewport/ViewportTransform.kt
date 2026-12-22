@@ -48,6 +48,7 @@ data class ViewportTransform(
     val scaleMode: ViewportScaleMode = ViewportScaleMode.Fit,
     val customScale: Float = 1f,
     val pan: FloatPoint = FloatPoint(0f, 0f),
+    val keyboardFitScale: Float? = null,
 ) {
     val fitScale: Float
         get() = min(
@@ -64,7 +65,7 @@ data class ViewportTransform(
 
     val contentScale: Float
         get() = when (scaleMode) {
-            ViewportScaleMode.Fit -> fitScale
+            ViewportScaleMode.Fit -> keyboardFitScale ?: fitScale
             ViewportScaleMode.ActualSize -> ACTUAL_SIZE_SCALE
             ViewportScaleMode.Custom -> customScale.takeIf { it.isFinite() && it > 0f }
                 ?: ACTUAL_SIZE_SCALE
@@ -101,11 +102,13 @@ data class ViewportTransform(
 
     fun fit(): ViewportTransform = copy(
         scaleMode = ViewportScaleMode.Fit,
+        keyboardFitScale = null,
         pan = FloatPoint(0f, 0f),
     )
 
     fun actualSize(): ViewportTransform = copy(
         scaleMode = ViewportScaleMode.ActualSize,
+        keyboardFitScale = null,
         pan = FloatPoint(0f, 0f),
     ).clampPan()
 
@@ -126,10 +129,20 @@ data class ViewportTransform(
     fun withViewport(size: FloatSize): ViewportTransform = copy(viewport = size).clampPan()
 
     /** Resizes the local viewport without moving the remote pixel currently at its centre. */
-    fun withViewportPreservingCenter(size: FloatSize): ViewportTransform {
+    fun withViewportPreservingCenter(
+        size: FloatSize,
+        keyboardVisible: Boolean = false,
+    ): ViewportTransform {
+        // The accessory bar and IME shrink the preview in separate layout passes.
+        // Keep the original scale through both, but let rotation recompute Fit.
+        val resized = copy(
+            viewport = size,
+            keyboardFitScale = if (
+                keyboardVisible && scaleMode == ViewportScaleMode.Fit && size.width == viewport.width
+            ) contentScale else null,
+        )
         val oldCentre = FloatPoint(viewport.width / 2f, viewport.height / 2f)
-        val remoteCentre = screenToRemote(oldCentre) ?: return withViewport(size)
-        val resized = copy(viewport = size)
+        val remoteCentre = screenToRemote(oldCentre) ?: return resized.clampPan()
         val scale = resized.contentScale
         val centredLeft = (size.width - remoteWidth * scale) / 2f
         val centredTop = (size.height - remoteHeight * scale) / 2f
@@ -175,6 +188,7 @@ data class ViewportTransform(
         val centeredTop = (viewport.height - remoteHeight * newScale) / 2f
         return copy(
             scaleMode = ViewportScaleMode.Custom,
+            keyboardFitScale = null,
             customScale = newScale,
             pan = FloatPoint(
                 focalPoint.x - centeredLeft - oldRemote.x * newScale,
