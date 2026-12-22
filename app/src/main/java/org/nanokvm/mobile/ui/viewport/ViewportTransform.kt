@@ -53,6 +53,7 @@ data class ViewportTransform(
     val customScale: Float = 1f,
     val pan: FloatPoint = FloatPoint(0f, 0f),
     val quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    val keyboardScale: Float? = null,
 ) {
     val fitScale: Float
         get() = min(
@@ -69,8 +70,8 @@ data class ViewportTransform(
 
     val contentScale: Float
         get() = when (scaleMode) {
-            ViewportScaleMode.Fit -> fitScale
-            ViewportScaleMode.QuickZoom -> quickZoomScale
+            ViewportScaleMode.Fit -> keyboardScale ?: fitScale
+            ViewportScaleMode.QuickZoom -> keyboardScale ?: quickZoomScale
             ViewportScaleMode.ActualSize -> ACTUAL_SIZE_SCALE
             ViewportScaleMode.Custom -> customScale.takeIf { it.isFinite() && it > 0f }
                 ?: ACTUAL_SIZE_SCALE
@@ -83,7 +84,7 @@ data class ViewportTransform(
             return if ((target - fitScale) * remoteHeight > 1f) min(target, maximumCustomScale) else fitScale * 1.5f
         }
 
-    val quickZoomReturnsToFit: Boolean get() = contentScale >= quickZoomScale
+    val quickZoomReturnsToFit: Boolean get() = scaleMode == ViewportScaleMode.QuickZoom || contentScale >= quickZoomScale
 
     /** Use spare letterbox space to clear a docked bar without cropping another edge. */
     fun toggleQuickZoom(topInset: Float = 0f, bottomInset: Float = 0f): ViewportTransform {
@@ -92,6 +93,7 @@ data class ViewportTransform(
         val shift = max(0f, topInset - margin) - max(0f, bottomInset - margin)
         return copy(
             scaleMode = ViewportScaleMode.QuickZoom,
+            keyboardScale = null,
             pan = FloatPoint(0f, shift.coerceIn(-margin, margin)),
         ).clampPan()
     }
@@ -127,11 +129,13 @@ data class ViewportTransform(
 
     fun fit(): ViewportTransform = copy(
         scaleMode = ViewportScaleMode.Fit,
+        keyboardScale = null,
         pan = FloatPoint(0f, 0f),
     )
 
     fun actualSize(): ViewportTransform = copy(
         scaleMode = ViewportScaleMode.ActualSize,
+        keyboardScale = null,
         pan = FloatPoint(0f, 0f),
     ).clampPan()
 
@@ -155,9 +159,19 @@ data class ViewportTransform(
     fun withViewportPreservingCenter(
         size: FloatSize,
         quickZoomPercent: Int = this.quickZoomPercent,
+        keyboardVisible: Boolean = false,
     ): ViewportTransform {
         val oldCentre = FloatPoint(viewport.width / 2f, viewport.height / 2f)
-        val resized = copy(viewport = size, quickZoomPercent = quickZoomPercent)
+        // The accessory row and IME change height in separate layout passes.
+        // Preserve adaptive scales while typing, but refit on rotation or preset changes.
+        val holdScale = keyboardVisible && size.width == viewport.width &&
+            quickZoomPercent == this.quickZoomPercent &&
+            (scaleMode == ViewportScaleMode.Fit || scaleMode == ViewportScaleMode.QuickZoom)
+        val resized = copy(
+            viewport = size,
+            quickZoomPercent = quickZoomPercent,
+            keyboardScale = if (holdScale) contentScale else null,
+        )
         val remoteCentre = screenToRemote(oldCentre) ?: return resized.clampPan()
         val scale = resized.contentScale
         val centredLeft = (size.width - remoteWidth * scale) / 2f
@@ -210,6 +224,7 @@ data class ViewportTransform(
         val centeredTop = (viewport.height - remoteHeight * newScale) / 2f
         return copy(
             scaleMode = ViewportScaleMode.Custom,
+            keyboardScale = null,
             customScale = newScale,
             pan = FloatPoint(
                 focalPoint.x - centeredLeft - oldRemote.x * newScale,

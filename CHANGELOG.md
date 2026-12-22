@@ -9,6 +9,10 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### Comet Mobile 0.1.16 (18)
+
+- Opening the keyboard preserves video scale in Fit and Quick Zoom. Tap Fit to resize the picture to the available space.
+
 ### Comet Mobile 0.1.15 (17)
 
 - In minimal mode, hold on the video to click under your finger, or hold two fingers to right-click between them. Holds follow zoom and pan. Slides still move the pointer relatively, and holding on the waveform or outside the picture sends no click.
