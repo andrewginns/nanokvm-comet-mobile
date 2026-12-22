@@ -24,12 +24,14 @@ internal suspend fun PointerInputScope.routeExternalMouseInput(
     router: ExternalPointerInputRouter,
     dispatch: (ExternalPointerCommand) -> Unit,
 ) {
+    var receivedMouseInput = false
     try {
         awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
                 val mouseChanges = event.changes.filter { it.type == PointerType.Mouse }
                 val primaryChange = mouseChanges.firstOrNull() ?: continue
+                receivedMouseInput = true
                 val scrollDelta = mouseChanges.fold(androidx.compose.ui.geometry.Offset.Zero) {
                         total,
                         change,
@@ -54,7 +56,9 @@ internal suspend fun PointerInputScope.routeExternalMouseInput(
             }
         }
     } finally {
-        router.releaseAll().forEach(dispatch)
+        // Touch alone also starts this handler. Changing pointer modes must not cancel
+        // a queued keyboard shortcut when the mouse router never received a sample.
+        if (receivedMouseInput) router.releaseAll().forEach(dispatch)
     }
 }
 

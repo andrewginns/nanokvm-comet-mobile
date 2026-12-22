@@ -80,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -87,6 +88,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -276,9 +279,10 @@ fun RemoteViewport(
         return point.toHidAbsolute(remoteWidth, remoteHeight)
     }
 
-    fun clickAt(offset: Offset, button: MouseButton) {
-        val hid = directTarget(offset) ?: return
+    fun clickAt(offset: Offset, button: MouseButton): Boolean {
+        val hid = directTarget(offset) ?: return false
         input.clickAbsolute(hid.x, hid.y, button)
+        return true
     }
 
     fun clickCurrentCursor(button: MouseButton) {
@@ -478,14 +482,17 @@ fun RemoteViewport(
 
             // Keep the video surface attached while input is unavailable.
             if (inputEnabled) {
+                var indicatorBounds by remember { mutableStateOf(Rect.Zero) }
                 val touchInput = if (minimalTrackpadIndicator != null) {
                     val haptics = LocalHapticFeedback.current
                     Modifier.pointerInput(inputGeneration, remoteWidth, remoteHeight, input, videoSurfaceGeneration) {
                         detectMinimalTrackpadGestures(
                             onMove = { x, y -> input.moveRelative(x, y) },
-                            onClick = { button ->
-                                clickCurrentCursor(button)
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onHold = { position, button ->
+                                // Slides are relative, but a hold targets the visible video under the fingers.
+                                if (position !in indicatorBounds && clickAt(position, button)) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
                             },
                             onTransform = { focus, pan, zoom ->
                                 val view = displayedView()
@@ -635,7 +642,11 @@ fun RemoteViewport(
                         .then(if (minimalTrackpadIndicator == null) touchInput else Modifier),
                     )
                     if (minimalTrackpadIndicator != null) {
-                        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)) {
+                        Box(
+                            Modifier.align(Alignment.BottomCenter)
+                                .padding(bottom = 8.dp)
+                                .onGloballyPositioned { indicatorBounds = it.boundsInParent() },
+                        ) {
                             minimalTrackpadIndicator()
                         }
                     }

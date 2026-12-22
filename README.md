@@ -74,7 +74,7 @@ Tap the red stop button to end sharing. Leaving the app or disconnecting also st
 Hold **Mic** to start sharing with just the video and a small waveform. If you’re already sharing, hold **Stop** to switch modes without interrupting the stream. You can lift your finger once the hold registers.
 
 - Slide one finger anywhere to move the remote pointer. A quick tap leaves it alone.
-- Hold one finger still to click at the pointer. Hold two fingers still to right-click.
+- Hold on the picture to click under your finger. Hold two fingers still to right-click at their midpoint. Both work after zooming or panning. Holding on the waveform or outside the picture sends no click.
 - Pinch to zoom or move two fingers together to pan the video.
 - Tap the waveform to stop sharing. Press **Back** or **Esc** to bring the controls back and keep sharing.
 

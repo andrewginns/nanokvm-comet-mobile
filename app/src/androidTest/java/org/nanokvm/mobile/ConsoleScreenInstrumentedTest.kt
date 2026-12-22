@@ -1376,8 +1376,30 @@ class ConsoleScreenInstrumentedTest {
         assertEquals(1, backend.attachSurfaceCalls)
     }
 
+    // Read the actual video transform independently of the gesture mapping.
+    private fun videoRectInInputLayer(): Rect {
+        val size = composeRule.onNodeWithTag("remote-input-layer").fetchSemanticsNode().size
+        val matrix = captureTextureTransform()
+        val left = matrix[Matrix.MTRANS_X]
+        val top = matrix[Matrix.MTRANS_Y]
+        return Rect(
+            left, top,
+            left + size.width * matrix[Matrix.MSCALE_X],
+            top + size.height * matrix[Matrix.MSCALE_Y],
+        )
+    }
+
+    private fun assertClickTarget(index: Int, target: Offset, frame: Rect) {
+        val (x, y) = backend.absoluteMoves[index]
+        val session = backend.session.value
+        val screenX = frame.left + x / 32767f * (session.remoteWidth - 1) * frame.width / session.remoteWidth
+        val screenY = frame.top + y / 32767f * (session.remoteHeight - 1) * frame.height / session.remoteHeight
+        assertEquals("Click $index X", target.x, screenX, 1f)
+        assertEquals("Click $index Y", target.y, screenY, 1f)
+    }
+
     @Test
-    fun minimalMicrophoneIgnoresTapsAndOnlyStationaryHoldsClickAtTheCursor() {
+    fun minimalMicrophoneHoldsClickUnderOneFingerOrBetweenTwoFingers() {
         val mic = startMinimalConsole()
         val layer = composeRule.onNodeWithTag("remote-input-layer")
         layer.performTouchInput {
@@ -1399,12 +1421,15 @@ class ConsoleScreenInstrumentedTest {
             up(0)
         }
         assertEquals(0, backend.remoteInputCallCount)
+        val frame = videoRectInInputLayer()
+        val left = frame.center - Offset(frame.width * 0.24f, frame.height * 0.17f)
+        val right = frame.center + Offset(frame.width * 0.21f, frame.height * 0.13f)
         layer.performTouchInput {
-            longClick(durationMillis = holdDuration * 2)
-            down(0, center)
+            longClick(left, durationMillis = holdDuration * 2)
+            down(0, right - Offset(50f, 0f))
             advanceEventTime(100)
-            down(1, Offset(centerX + 100f, centerY))
-            moveTo(1, Offset(centerX + 101f, centerY))
+            down(1, right + Offset(50f, 0f))
+            moveTo(1, right + Offset(51f, 0f))
             advanceEventTime(holdDuration * 2)
             up(0)
             up(1)
@@ -1414,7 +1439,10 @@ class ConsoleScreenInstrumentedTest {
                 MouseButton.Right to true, MouseButton.Right to false),
             backend.mouseButtonEvents,
         )
-        assertEquals(4, backend.remoteInputCallCount)
+        assertEquals(2, backend.absoluteMoveCalls)
+        assertClickTarget(0, left, frame)
+        assertClickTarget(1, right, frame)
+        assertEquals(6, backend.remoteInputCallCount)
 
         // Start in the portrait letterbox, outside the frame. A pause after moving is not a hold.
         layer.performTouchInput {
@@ -1428,11 +1456,77 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("microphone-stop").performTouchInput { swipe(center, center - Offset(0f, 160f)) }
         assertTrue(backend.relativeMoveCalls > moves)
         assertTrue(mic.state.value is MicrophoneState.Live)
-        assertEquals(4 + backend.relativeMoveCalls, backend.remoteInputCallCount)
+        assertEquals(6 + backend.relativeMoveCalls, backend.remoteInputCallCount)
         val beforeStop = backend.remoteInputCallCount
         composeRule.onNodeWithTag("microphone-stop").performMouseInput { click() }
         assertEquals(MicrophoneState.Off, mic.state.value)
         assertEquals(beforeStop, backend.remoteInputCallCount)
+    }
+
+    @Test
+    fun minimalTouchDoesNotCancelQueuedShortcutsWhenChangingPointerModes() {
+        val mic = startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        layer.performTouchInput {
+            swipe(center, center + Offset(120f, 0f))
+            longClick(center, holdDuration)
+        }
+        assertTrue(backend.relativeMoveCalls > 0)
+        assertEquals(1, backend.absoluteMoveCalls)
+        val releases = backend.releaseAllCalls
+        composeRule.onNodeWithTag("microphone-stop").performTouchInput { click() }
+        composeRule.onNodeWithTag("microphone-quick-action").assertIsDisplayed()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        // A global release between the two Esc taps cancels the second tap.
+        assertEquals(releases, backend.releaseAllCalls)
+
+        layer.performTouchInput { click(center) }
+        composeRule.onNodeWithTag("microphone-quick-action").performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.runOnIdle { mic.goLive() }
+        assertMinimalConsole()
+        assertEquals(releases, backend.releaseAllCalls)
+    }
+
+    @Test
+    fun leavingMinimalModeStillReleasesAHeldExternalMouseButton() {
+        val mic = startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        layer.performMouseInput {
+            moveTo(center)
+            press()
+        }
+        assertEquals(listOf(MouseButton.Left to true), backend.mouseButtonEvents)
+        val releases = backend.releaseAllCalls
+        composeRule.runOnIdle { mic.exitMinimal(mic.state.value as MicrophoneState.Live, stopSharing = true) }
+        composeRule.onNodeWithTag("microphone-quick-action").assertIsDisplayed()
+        assertEquals(releases + 1, backend.releaseAllCalls)
+        layer.performMouseInput { release() }
+    }
+
+    @Test
+    fun minimalMicrophoneHoldsInMarginsAndOnTheStopButtonNeverClickThrough() {
+        val mic = startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        val frame = videoRectInInputLayer()
+        layer.performTouchInput {
+            if (frame.top > 1f) longClick(Offset(centerX, frame.top / 2f), holdDuration)
+            if (frame.left > 1f) longClick(Offset(frame.left / 2f, centerY), holdDuration)
+            // Enlarge the picture so a click through Stop would be inside the video.
+            pinch(
+                start0 = center - Offset(50f, 0f), start1 = center + Offset(50f, 0f),
+                end0 = center - Offset(width * 0.4f, 0f), end1 = center + Offset(width * 0.4f, 0f),
+                durationMillis = 600,
+            )
+        }
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val stopCenter = stop.fetchSemanticsNode().boundsInRoot.center - layer.fetchSemanticsNode().boundsInRoot.topLeft
+        assertTrue(videoRectInInputLayer().contains(stopCenter))
+        stop.performTouchInput { longClick(durationMillis = holdDuration) }
+        assertTrue(mic.state.value is MicrophoneState.Live)
+        assertEquals(0, backend.remoteInputCallCount)
+        stop.performTouchInput { click() }
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(0, backend.remoteInputCallCount)
     }
 
     @Test
@@ -1466,6 +1560,13 @@ class ConsoleScreenInstrumentedTest {
         assertEquals(zoomed[Matrix.MTRANS_X] + 80f, panned[Matrix.MTRANS_X], 1f)
         assertEquals(0, backend.remoteInputCallCount)
         assertEquals(1, backend.attachSurfaceCalls)
+
+        val frame = videoRectInInputLayer()
+        val target = frame.center - Offset(145f, 65f)
+        layer.performTouchInput { longClick(target, holdDuration) }
+        assertEquals(1, backend.absoluteMoveCalls)
+        assertClickTarget(0, target, frame)
+        assertEquals(listOf(MouseButton.Left to true, MouseButton.Left to false), backend.mouseButtonEvents)
     }
 
     @Test
@@ -1496,6 +1597,11 @@ class ConsoleScreenInstrumentedTest {
         }
         assertTrue(backend.relativeMoveCalls > 0)
         assertEquals(backend.relativeMoveCalls, backend.remoteInputCallCount)
+        val frame = videoRectInInputLayer()
+        val target = frame.center + Offset(frame.width * 0.25f, -frame.height * 0.18f)
+        composeRule.onNodeWithTag("remote-input-layer").performTouchInput { longClick(target, holdDuration) }
+        assertEquals(1, backend.absoluteMoveCalls)
+        assertClickTarget(0, target, frame)
         composeRule.runOnIdle {
             val activity = composeRule.activity
             assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
@@ -4204,7 +4310,8 @@ private class RecordingConsoleBackend : ConsoleBackend, NanoKvmApplianceControls
     var disconnectCalls = 0
     var lastVideoSettings: VideoSettings? = null
     var surfaceFillColor: Int? = null
-    var absoluteMoveCalls = 0
+    val absoluteMoves = mutableListOf<Pair<Int, Int>>()
+    val absoluteMoveCalls get() = absoluteMoves.size
     var relativeMoveCalls = 0
     var relativePointer: Boolean? = null
     var mouseButtonCalls = 0
@@ -4290,7 +4397,7 @@ private class RecordingConsoleBackend : ConsoleBackend, NanoKvmApplianceControls
         detachSurfaceCalls++
     }
     override fun moveAbsolute(x: Int, y: Int, buttons: Set<MouseButton>) {
-        absoluteMoveCalls++
+        absoluteMoves += x to y
     }
     override fun selectRelativePointer(relative: Boolean) {
         relativePointer = relative

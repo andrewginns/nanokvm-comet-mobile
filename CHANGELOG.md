@@ -9,6 +9,11 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### Comet Mobile 0.1.15 (17)
+
+- In minimal mode, hold on the video to click under your finger, or hold two fingers to right-click between them. Holds follow zoom and pan. Slides still move the pointer relatively, and holding on the waveform or outside the picture sends no click.
+- Leaving minimal mode after a touch gesture no longer cuts the double Esc shortcut short.
+
 ### Comet Mobile 0.1.14 (16)
 
 - Entering minimal mode sends **Ctrl+Shift+Space** to the connected computer once the microphone is live. Leaving with **Back**, **Esc** or the waveform sends **Esc** twice, 180 ms apart. Using the mic in the standard view sends no automatic keys.

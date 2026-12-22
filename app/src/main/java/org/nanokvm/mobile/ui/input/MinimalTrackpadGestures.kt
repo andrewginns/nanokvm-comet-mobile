@@ -15,7 +15,7 @@ import org.nanokvm.mobile.runtime.MouseButton
  */
 internal suspend fun PointerInputScope.detectMinimalTrackpadGestures(
     onMove: (Int, Int) -> Unit,
-    onClick: (MouseButton) -> Unit,
+    onHold: (position: Offset, button: MouseButton) -> Unit,
     onTransform: (focus: Offset, pan: Offset, zoom: Float) -> Unit,
 ) {
     val slop = viewConfiguration.touchSlop
@@ -39,7 +39,10 @@ internal suspend fun PointerInputScope.detectMinimalTrackpadGestures(
                 }
             }
             if (event == null) {
-                onClick(if (secondOrigin == null) MouseButton.Left else MouseButton.Right)
+                // Anchor at contact so small movements within touch slop cannot shift the target.
+                val second = secondOrigin
+                if (second == null) onHold(firstOrigin, MouseButton.Left)
+                else onHold((firstOrigin + second) / 2f, MouseButton.Right)
                 do {
                     val next = awaitPointerEvent(PointerEventPass.Initial)
                     next.changes.forEach { it.consume() }

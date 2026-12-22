@@ -3,7 +3,7 @@
     <string name="mic_send">Send microphone</string>
     <string name="mic_short">Mic</string>
     <string name="mic_minimal">Use minimal microphone mode</string>
-    <string name="mic_minimal_help">Slide to move the pointer. Hold one finger to click or two to right-click. Pinch to zoom. Tap the waveform to stop sharing or use Back to show the controls.</string>
+    <string name="mic_minimal_help">Slide to move the pointer. Hold to click under your finger. Hold two fingers to right-click between them. Pinch to zoom. Tap the waveform to stop sharing or use Back to show the controls.</string>
     <string name="mic_shortcuts_title">Minimal mode shortcuts</string>
     <string name="mic_shortcuts_summary">On entry · %1$s\nOn exit · %2$s</string>
     <string name="mic_shortcuts_none">Off</string>

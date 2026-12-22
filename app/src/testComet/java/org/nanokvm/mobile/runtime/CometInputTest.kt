@@ -113,6 +113,27 @@ class CometInputTest {
         input.retire()
     }
 
+    @Test fun relativeSlidesAndPositionedHoldsSwitchOutputsInOrder() = runTest {
+        val events = mutableListOf<String>()
+        val input = CometInput(this, Any(), { events.add(it.hex()) },
+            { events += if (it) "relative" else "absolute" }, { throw it }, {}, {})
+        val slide = CometHid.delta(false, 23, -15)
+        val target = CometHid.absolute(9102, 17703)
+        input.pointer(true, slide)
+        input.pointer(false, target, pressAfterMove = MouseButton.Right)
+        input.pointer(true, slide)
+        runCurrent()
+        assertEquals(
+            listOf(
+                "relative", slide.hex(), "absolute", target.hex(),
+                CometHid.button("right", true).hex(), CometHid.button("right", false).hex(),
+                "relative", slide.hex(),
+            ),
+            events,
+        )
+        input.retire()
+    }
+
     @Test fun queuedTapsKeepTheirTargetsAndReleaseBeforeTheNextMotion() = runTest {
         val sent = mutableListOf<String>()
         val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})
