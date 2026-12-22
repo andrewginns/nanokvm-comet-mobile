@@ -9,6 +9,10 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.31 (41)
+
+- Opening the keyboard preserves video scale in Fit and Quick Zoom. Tap Fit to resize the picture to the available space.
+
 ### NanoKVM Mobile 0.3.30 (40) and Comet Mobile 0.1.13 (15)
 
 - In Comet, hold **Mic** for a minimal view with a live waveform. Slide to move the pointer, hold one or two fingers to click or right-click, and pinch to zoom. Tap the waveform to stop sharing or press **Back** to restore controls while sharing continues.

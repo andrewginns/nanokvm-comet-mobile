@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -393,7 +395,9 @@ fun RemoteViewport(
     var viewNavigationPanelSize by remember { mutableStateOf(IntSize.Zero) }
     var viewNavigationControlsSize by remember { mutableStateOf(IntSize.Zero) }
     var viewNavigationActionsSize by remember { mutableStateOf(IntSize.Zero) }
-    val viewNavigationGapPx = with(LocalDensity.current) { VIEW_NAVIGATION_GAP_DP.dp.roundToPx() }
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val viewNavigationGapPx = with(density) { VIEW_NAVIGATION_GAP_DP.dp.roundToPx() }
     val viewNavigationTravelPx = (
         overlaySize.height - viewNavigationPanelSize.height
         ).coerceAtLeast(0)
@@ -443,6 +447,7 @@ fun RemoteViewport(
                     if (size.width > 0 && size.height > 0) {
                         var resized = transformState.value.withViewportPreservingCenter(
                             size.toViewportSize(),
+                            keyboardVisible = keyboardVisible || imeInsets.getBottom(density) > 0,
                         )
                         if (keyboardVisible && keyboardFramingActive) {
                             lastDirectAnchor?.let { anchor ->
@@ -766,6 +771,7 @@ private fun viewportTransformStateSaver(
             state.value.viewport.width,
             state.value.viewport.height,
             state.value.quickZoomPercent.toFloat(),
+            state.value.keyboardScale ?: 0f,
         )
     },
     restore = { values ->
@@ -788,6 +794,7 @@ private fun viewportTransformStateSaver(
                 customScale = values.getOrElse(1) { fitted.fitScale }
                     .takeIf { it.isFinite() && it > 0f }
                     ?: fitted.fitScale,
+                keyboardScale = values.getOrNull(7)?.takeIf { it.isFinite() && it > 0f },
                 quickZoomPercent = values.getOrNull(6)?.toInt() ?: DEFAULT_QUICK_ZOOM_PERCENT,
                 pan = FloatPoint(
                     values.getOrElse(2) { 0f }.finiteOrZero(),
