@@ -23,6 +23,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -357,7 +359,9 @@ fun RemoteViewport(
     var viewNavigationPanelSize by remember { mutableStateOf(IntSize.Zero) }
     var viewNavigationControlsSize by remember { mutableStateOf(IntSize.Zero) }
     var viewNavigationActionsSize by remember { mutableStateOf(IntSize.Zero) }
-    val viewNavigationGapPx = with(LocalDensity.current) { VIEW_NAVIGATION_GAP_DP.dp.roundToPx() }
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val viewNavigationGapPx = with(density) { VIEW_NAVIGATION_GAP_DP.dp.roundToPx() }
     val viewNavigationTravelPx = (
         overlaySize.height - viewNavigationPanelSize.height
         ).coerceAtLeast(0)
@@ -395,6 +399,7 @@ fun RemoteViewport(
                     if (size.width > 0 && size.height > 0) {
                         var resized = transformState.value.withViewportPreservingCenter(
                             size.toViewportSize(),
+                            keyboardVisible = keyboardVisible || imeInsets.getBottom(density) > 0,
                         )
                         if (keyboardVisible && keyboardFramingActive) {
                             lastDirectAnchor?.let { anchor ->
@@ -679,6 +684,7 @@ private fun viewportTransformStateSaver(
             state.value.pan.y,
             state.value.viewport.width,
             state.value.viewport.height,
+            state.value.keyboardFitScale ?: 0f,
         )
     },
     restore = { values ->
@@ -695,6 +701,7 @@ private fun viewportTransformStateSaver(
         )
         val restored = if (currentFormat) {
             fitted.copy(
+                keyboardFitScale = values.getOrNull(6)?.takeIf { it.isFinite() && it > 0f },
                 scaleMode = ViewportScaleMode.entries.getOrElse(
                     values.getOrElse(0) { 0f }.finiteOrZero().toInt(),
                 ) { ViewportScaleMode.Fit },
