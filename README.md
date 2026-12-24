@@ -4,8 +4,8 @@ Control a computer from your Android phone or tablet. Install **NanoKVM Mobile**
 
 | Your appliance | Signed Android APK and checksum |
 | --- | --- |
-| **Sipeed NanoKVM** Cube or PCIe, appliance application 2.3.2 or later | **[Download NanoKVM Mobile 0.3.31](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/v0.3.31)** |
-| **GL.iNet Comet** (GL-RM1), initial stock firmware target 1.10.3 release1 | **[Download Comet Mobile 0.1.16](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.16)** |
+| **Sipeed NanoKVM** Cube or PCIe, appliance application 2.3.2 or later | **[Download NanoKVM Mobile 0.3.32](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/v0.3.32)** |
+| **GL.iNet Comet** (GL-RM1), initial stock firmware target 1.10.3 release1 | **[Download Comet Mobile 0.1.17](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.17)** |
 
 ![NanoKVM Full beside the NanoKVM Mobile console, and GL.iNet Comet GL-RM1 beside the Comet Mobile console.](docs/images/readme/android-consoles.png)
 
@@ -21,7 +21,7 @@ See the remote display in landscape or portrait, zoom and pan, tap directly or s
 
 In Direct mode, each tap goes straight to its own position. Start drags inside the picture. When typing in landscape, use **Extra keys** for Ctrl, Alt and the arrow keys. Open **Controls** for **Fit view**, full screen and session details.
 
-NanoKVM uses Shift+wheel for horizontal scrolling. Comet supports both wheel axes. Review the active target before sending shortcuts, typing clipboard contents or using a power control. See the model-specific details in the [NanoKVM compatibility ledger](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.31/docs/WEBUI_PARITY.md) and the [Comet release notes](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.16).
+NanoKVM uses Shift+wheel for horizontal scrolling. Comet supports both wheel axes. Review the active target before sending shortcuts, typing clipboard contents or using a power control. See the model-specific details in the [NanoKVM compatibility ledger](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.32/docs/WEBUI_PARITY.md) and the [Comet release notes](https://github.com/andrewginns/nanokvm-comet-mobile/releases/tag/comet-v0.1.17).
 
 ## Install and update
 
@@ -50,6 +50,16 @@ Tap **Add connection** for your first device, or **Add** above the list for anot
 Saving a password is optional in both apps and requires Android biometrics or the device screen lock. Each app asks you to review a changed certificate before connecting again.
 
 To reconnect to your last successful connection when you open either app, enable **Reconnect on launch** in Settings on the connections screen.
+
+### Quick Open and window controls
+
+In either app, pinch in from opposite edges of the main touch area and lift, or hold the keyboard button. **Quick Open** lets you find actions, search the connected computer and type into the focused window. Tapping the keyboard button still opens the keyboard.
+
+- **Arrange a window.** Hold the pinch until the grid appears. Slide both fingers left or right and lift to snap the window. Spread back out to cancel. For one-handed use, choose **Arrange** in Quick Open.
+- **Search the PC.** Choose **Search PC** to open Windows Search. A text search leaves results open for you to review. Picking a named app types its name and presses Enter on the first result.
+- **Customise gestures.** Open Quick Open settings to change any of the eight directions, choose a launcher or turn off desktop gestures. Windows Search is the default. PowerToys Command Palette, PowerToys Run and macOS Spotlight are also available.
+
+See the [gesture map and shortcut guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.32/docs/QUICK_OPEN.md) for three-finger gestures and platform requirements.
 
 ### Share your microphone with Comet
 
@@ -122,16 +132,16 @@ cd nanokvm-comet-mobile
 
 | | NanoKVM Mobile | Comet Mobile |
 | --- | --- | --- |
-| Published source | `git switch --detach v0.3.31` | `git switch --detach comet-v0.1.16` |
+| Published source | `git switch --detach v0.3.32` | `git switch --detach comet-v0.1.17` |
 | Build on macOS or Linux | `./gradlew --dependency-verification=strict :app:assembleNanoDebug` | `./gradlew --dependency-verification=strict :app:assembleCometDebug` |
 | Debug APK directory | `app/build/outputs/apk/nano/debug/` | `app/build/outputs/apk/comet/debug/` |
 
-On Windows use `.\gradlew.bat` in place of `./gradlew`. Local debug builds use the build machine's debug certificate. Use your app's signed GitHub release for an in-place production update. Maintainers can find the per-product verification and signing procedures in the [shared build's distribution guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.31/docs/DISTRIBUTION.md).
+On Windows use `.\gradlew.bat` in place of `./gradlew`. Local debug builds use the build machine's debug certificate. Use your app's signed GitHub release for an in-place production update. Maintainers can find the per-product verification and signing procedures in the [shared build's distribution guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.32/docs/DISTRIBUTION.md).
 
 ## Privacy, support and licence
 
-Profiles and protected credentials stay on your Android device. Neither app uses a developer-operated service, advertising, analytics or automatic crash reporting. Read the notice for your app for details about credentials, console contents and network traffic. [NanoKVM privacy](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.31/PRIVACY.md) · [Comet privacy](https://github.com/andrewginns/nanokvm-comet-mobile/blob/comet-v0.1.16/release/comet/PRIVACY.md)
+Profiles and protected credentials stay on your Android device. Neither app uses a developer-operated service, advertising, analytics or automatic crash reporting. Read the notice for your app for details about credentials, console contents and network traffic. [NanoKVM privacy](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.32/PRIVACY.md) · [Comet privacy](https://github.com/andrewginns/nanokvm-comet-mobile/blob/comet-v0.1.17/release/comet/PRIVACY.md)
 
-Report bugs or request features through the shared issue tracker. Include the app name and version, appliance model and firmware. Keep credentials, private addresses, certificate fingerprints and remote-screen contents out of public reports. Report vulnerabilities privately. [GitHub Issues](https://github.com/andrewginns/nanokvm-comet-mobile/issues/new/choose) · [Security reporting](SECURITY.md) · [Comet security](https://github.com/andrewginns/nanokvm-comet-mobile/blob/comet-v0.1.16/release/comet/SECURITY.md)
+Report bugs or request features through the shared issue tracker. Include the app name and version, appliance model and firmware. Keep credentials, private addresses, certificate fingerprints and remote-screen contents out of public reports. Report vulnerabilities privately. [GitHub Issues](https://github.com/andrewginns/nanokvm-comet-mobile/issues/new/choose) · [Security reporting](SECURITY.md) · [Comet security](https://github.com/andrewginns/nanokvm-comet-mobile/blob/comet-v0.1.17/release/comet/SECURITY.md)
 
 Both apps are licensed under GPL-3.0-or-later. Product-specific release notes accompany every APK. [Contributing](CONTRIBUTING.md) · [Releases](https://github.com/andrewginns/nanokvm-comet-mobile/releases) · [Licence](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
