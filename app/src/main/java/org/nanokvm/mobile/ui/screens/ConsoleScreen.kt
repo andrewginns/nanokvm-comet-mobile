@@ -55,6 +55,7 @@ import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
@@ -173,6 +174,8 @@ import org.nanokvm.mobile.runtime.ConsoleMessage
 import org.nanokvm.mobile.runtime.isSessionUsable
 import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.DesktopRequest
+import org.nanokvm.mobile.runtime.DesktopSettings
 import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.Phase3Surface
@@ -201,6 +204,7 @@ import org.nanokvm.mobile.ui.components.RemoteViewport
 import org.nanokvm.mobile.ui.components.ViewportAction
 import org.nanokvm.mobile.ui.components.ViewportCommand
 import org.nanokvm.mobile.ui.input.ContextInvalidatingInputSink
+import org.nanokvm.mobile.ui.input.DesktopChoice
 import org.nanokvm.mobile.ui.input.KeyboardContextBoundary
 import org.nanokvm.mobile.ui.input.PointerCaptureController
 import org.nanokvm.mobile.ui.input.PointerCaptureReleaseReason
@@ -321,6 +325,8 @@ internal fun ConsoleScreen(
     onShowPanBarInstructionsChange: (Boolean) -> Unit = {},
     skipMicrophoneConfirmation: Boolean = false,
     onSkipMicrophoneConfirmationChange: (Boolean) -> Unit = {},
+    desktopSettings: DesktopSettings = DesktopSettings(),
+    onDesktopSettingsChange: (DesktopSettings) -> Unit = {},
     minimalModeShortcuts: MinimalModeShortcuts = MinimalModeShortcuts.Default,
     onMinimalModeShortcutsChange: (MinimalModeShortcuts) -> Unit = {},
     mjpegFrameDetectionEnabled: Boolean = false,
@@ -718,7 +724,11 @@ internal fun ConsoleScreen(
             pointerMode = PointerMode.Trackpad
         }
     }
-    val hardwareKeyboardEnabled = session.connection.isSessionUsable && !keyboardVisible &&
+    // Never restore a query or an in-progress gesture into another session or Activity.
+    var quickOpen by remember(currentCoreDestination, sensitiveWorkGeneration, session.connection, pendingSharedPaste) {
+        mutableStateOf(false)
+    }
+    val hardwareKeyboardEnabled = session.connection.isSessionUsable && !keyboardVisible && !quickOpen &&
         !controlsExpanded && overlay == ConsoleOverlay.None && pasteRequest == null &&
         pendingPowerAction == null && !disconnectConfirmationVisible &&
         pointerMode != PointerMode.Captured && pointerCaptureState == PointerCaptureState.Idle
@@ -788,6 +798,36 @@ internal fun ConsoleScreen(
         } else {
             contextualInput.releaseAllInput()
         }
+    }
+    val desktop = features.desktop?.let { controls ->
+        val ready = controls.available(session) && session.pasteProgress == null &&
+            pointerMode != PointerMode.Captured && pointerCaptureState == PointerCaptureState.Idle &&
+            !trackpadDragging && pasteRequest == null && pendingSharedPaste == null &&
+            overlay == ConsoleOverlay.None && !disconnectConfirmationVisible
+        DesktopTools(
+            settings = desktopSettings,
+            enabled = ready,
+            open = {
+                if (ready && sensitiveWorkGeneration == liveSensitiveGeneration()) {
+                    releaseHardwareKeys()
+                    keyboardVisible = false
+                    controlsExpanded = false
+                    contextualInput.releaseAllInput()
+                    quickOpen = true
+                }
+            },
+            send = { request ->
+                if (ready && sensitiveWorkGeneration == liveSensitiveGeneration()) {
+                    keyboardContextBoundary.invalidate()
+                    if (controls.send(currentCoreDestination, request, keyboardLayout)) {
+                        quickOpen = false
+                        if (request is DesktopRequest.Search && !minimal) keyboardVisible = true
+                    } else {
+                        android.widget.Toast.makeText(context, R.string.quick_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
     }
     val toggleViewNavigation = {
         contextualInput.releaseAllInput()
@@ -971,6 +1011,7 @@ internal fun ConsoleScreen(
             quickZoomPercent = quickZoomPercent,
             showPanBarInstructions = showPanBarInstructions,
             microphone = microphone,
+            desktop = desktop,
             keyboardVisible = typing,
             compactTyping = compactTyping,
             iconOnlyExtraKeys = compactTyping && (availableWidth < 528.dp || density.fontScale > 1.2f),
@@ -1042,6 +1083,7 @@ internal fun ConsoleScreen(
             ConsoleControlContent(
                 applianceControls = applianceControls,
                 microphone = microphone,
+                desktop = desktop,
                 profile = profile,
                 session = session,
                 pointerMode = pointerMode,
@@ -1278,6 +1320,16 @@ internal fun ConsoleScreen(
         }
     }
 
+    if (quickOpen && desktop?.enabled == true) {
+        key(currentCoreDestination, sensitiveWorkGeneration) {
+            QuickOpenDialog(
+                tools = desktop,
+                layout = keyboardLayout,
+                onSettings = onDesktopSettingsChange,
+                dismiss = { quickOpen = false },
+            )
+        }
+    }
     if (applianceControls && overlay == ConsoleOverlay.VideoSettings) {
         VideoSettingsDialog(
             initial = session.videoSettings,
@@ -1706,6 +1758,7 @@ private data class ConsoleContentState(
     val quickZoomPercent: Int,
     val showPanBarInstructions: Boolean,
     val microphone: MicrophoneAction?,
+    val desktop: DesktopTools?,
     val keyboardVisible: Boolean,
     val compactTyping: Boolean,
     val iconOnlyExtraKeys: Boolean,
@@ -1749,6 +1802,7 @@ private fun ConsoleMainContent(
         quickZoomPercent = state.quickZoomPercent,
         showPanBarInstructions = state.showPanBarInstructions,
         microphone = state.microphone,
+        desktop = state.desktop,
         keyboardVisible = state.keyboardVisible,
         compactTyping = state.compactTyping,
         extraKeysExpanded = state.extraKeysExpanded,
@@ -1780,6 +1834,7 @@ private fun ConsoleBody(
     quickZoomPercent: Int,
     showPanBarInstructions: Boolean,
     microphone: MicrophoneAction?,
+    desktop: DesktopTools?,
     keyboardVisible: Boolean,
     compactTyping: Boolean,
     extraKeysExpanded: Boolean,
@@ -1798,7 +1853,17 @@ private fun ConsoleBody(
     val compactKeysClosed = compactTyping && !extraKeysExpanded
     ViewportWithKeyboard(modifier, keyboardVisible, compactKeysClosed, keyboard) {
         Box(Modifier.fillMaxSize()) {
+            var preview by remember(session.sessionGeneration, session.videoSurfaceGeneration) {
+                mutableStateOf<DesktopChoice?>(null)
+            }
+            val touch = Modifier.desktopTouch(
+                // Minimal mode owns pinch-to-zoom and two-finger holds on the whole view.
+                desktop.takeIf { quickActionsVisible },
+                session.sessionGeneration,
+                session.videoSurfaceGeneration,
+            ) { preview = it }
             RemoteViewport(
+                desktopTouch = touch,
                 input = input,
                 videoSurface = videoSurface,
                 remoteWidth = session.remoteWidth,
@@ -1837,6 +1902,10 @@ private fun ConsoleBody(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+            val selection = preview
+            if (selection != null && desktop != null) {
+                PinchPreview(selection, desktop.settings, Modifier.align(Alignment.Center))
+            }
             if (quickActionsVisible && !compactTyping && !viewNavigationVisible && session.connection.isSessionUsable) {
                 Column(
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
@@ -2293,6 +2362,7 @@ private fun ConsoleQuickActions(
                 selected = keyboardVisible,
                 onClick = state.onKeyboard,
                 tag = "console-keyboard-action",
+                modifier = Modifier.quickOpenOnHold(state.desktop, session.sessionGeneration),
             )
             if (showClipboard) {
                 ConsoleQuickAction(
@@ -2327,6 +2397,7 @@ private fun ConsoleQuickAction(
     actionDescription: String,
     onClick: () -> Unit,
     tag: String,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selected: Boolean = false,
     state: String? = null,
@@ -2335,7 +2406,7 @@ private fun ConsoleQuickAction(
     progress: (() -> Float)? = null,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
-    val actionModifier = Modifier
+    val actionModifier = modifier
         .semantics(mergeDescendants = true) {
             contentDescription = actionDescription
             state?.let { stateDescription = it }
@@ -2810,6 +2881,7 @@ private fun ConsoleControlContent(
     onToggleDrag: () -> Unit,
     applianceControls: Boolean,
     microphone: MicrophoneAction?,
+    desktop: DesktopTools?,
     profile: HostProfile,
     session: BackendSession,
     pointerMode: PointerMode,
@@ -2872,6 +2944,15 @@ private fun ConsoleControlContent(
             onKeyboard,
             enabled = session.connection.isSessionUsable,
         )
+        if (desktop != null) {
+            SheetAction(
+                Icons.Default.Search,
+                stringResource(R.string.quick_controls),
+                desktop.open,
+                modifier = Modifier.testTag("console-quick-open"),
+                enabled = desktop.enabled,
+            )
+        }
         val pasteProgress = session.pasteProgress
         SheetAction(
             if (pasteProgress == null) Icons.Default.ContentPaste else Icons.Default.Close,

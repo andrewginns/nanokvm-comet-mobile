@@ -13,10 +13,44 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.nanokvm.mobile.runtime.DesktopBinding
+import org.nanokvm.mobile.runtime.DesktopLauncher
+import org.nanokvm.mobile.runtime.DesktopSettings
+import org.nanokvm.mobile.runtime.PinchSlot
 import org.nanokvm.mobile.runtime.KeySequence
 import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 
 class ProfileRepositoryFailureTest {
+    @Test fun desktopOverridesBelongToOneTrustedDestinationAndAreRemovedOnReplacement() = runTest {
+        val store = FakePreferencesDataStore()
+        val repository = ProfileRepository(store)
+        val desk = HostProfile.Default.copy(id = "desk")
+        val other = desk.copy(id = "other")
+        val custom = DesktopSettings(DesktopLauncher.CommandPalette, gestures = false)
+            .assign(PinchSlot.BottomLeft, DesktopBinding.App("Notepad"))
+        suspend fun stored() = (ProfileRepository(store).profiles.first() as ProfileCatalogState.Ready).desktopSettings
+        repository.upsert(desk)
+        repository.upsert(other)
+        repository.setDesktopSettings(desk, custom)
+        repository.upsert(desk.copy(name = "Renamed"))
+        repository.setDesktopSettings(desk.copy(host = "192.0.2.99"), DesktopSettings())
+        assertEquals(mapOf(desk.microphonePromptKey() to custom), stored())
+        repository.upsert(desk.copy(trustedCertificateSha256 = "AB".repeat(32)))
+        repository.upsert(desk)
+        assertTrue(stored().isEmpty())
+        repository.setDesktopSettings(desk, custom)
+        repository.setDesktopSettings(desk, DesktopSettings())
+        assertTrue(stored().isEmpty())
+        repository.setDesktopSettings(desk, custom)
+        repository.delete(desk.id)
+        repository.upsert(desk)
+        assertTrue(stored().isEmpty())
+        repository.setDesktopSettings(other, custom)
+        repository.reset()
+        repository.upsert(other)
+        assertTrue(stored().isEmpty())
+    }
+
     @Test fun shortcutsFollowOnlyTheApprovedDestinationAndForgetEditedOrRemovedTargets() = runTest {
         val store = FakePreferencesDataStore()
         val repository = ProfileRepository(store)

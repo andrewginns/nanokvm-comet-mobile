@@ -101,20 +101,37 @@ internal class CometInput(
     }
 
     /** One queue entry prevents user input from splitting a sequence. Never hold a key across a delay. */
-    fun sendSequence(sequence: KeySequence) {
-        if (sequence.chords.isEmpty() || synchronized(lock) { pasteActive }) return
+    fun sendSequence(sequence: KeySequence): Boolean = synchronized(lock) {
+        if (sequence.chords.isEmpty() || pasteActive) return false
         enqueue { owner ->
             for ((index, chord) in sequence.chords.withIndex()) {
                 if (index != 0) delay(KeySequence.INTERVAL_MS)
-                val sent = runCurrent(owner) {
-                    // Never combine an automatic shortcut with a physical or latched modifier.
-                    if (keys.isNotEmpty()) return@enqueue
-                    chord.forEach { keyNow(it.webCode(), true) }
-                    chord.asReversed().forEach { keyNow(it.webCode(), false) }
-                }
-                if (!sent) return@enqueue
+                if (!sendChord(owner, chord)) return@enqueue
             }
         }
+    }
+
+    private fun sendChord(owner: Long, chord: List<RemoteKey>): Boolean = runCurrent(owner) {
+        // Never combine an automatic shortcut with a physical or latched modifier.
+        if (keys.isNotEmpty() || buttons.isNotEmpty()) return false
+        chord.forEach { keyNow(it.webCode(), true) }
+        chord.asReversed().forEach { keyNow(it.webCode(), false) }
+    }
+
+    fun sendDesktop(request: DesktopRequest, layout: KeyboardLayout): Boolean = synchronized(lock) {
+        if (retired || pasteActive || keys.isNotEmpty() || buttons.isNotEmpty()) return false
+        val command = DesktopCommand.prepare(request, layout) ?: return false
+        enqueue { owner ->
+            command.execute(
+                chord = { keys -> sendChord(owner, keys) },
+                stroke = { key -> sendDesktopStroke(owner, key) },
+            )
+        }
+    }
+
+    private fun sendDesktopStroke(owner: Long, key: HidKeystroke): Boolean = runCurrent(owner) {
+        if (keys.isNotEmpty() || buttons.isNotEmpty()) return false
+        stroke(key)
     }
 
     fun mouseButton(button: MouseButton, down: Boolean) {

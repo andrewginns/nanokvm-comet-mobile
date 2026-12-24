@@ -66,7 +66,16 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
             destination.authority == selected.authority && destination.sessionGeneration == generation
         ) CometMicPeer(context.applicationContext, target) else null
     }
-    override val features = ConsoleFeatureBundle(this, microphone = microphone)
+    private val desktop = DesktopControls { destination, request, layout ->
+        synchronized(lock) {
+            val selected = profile
+            if (closed || !foreground || !negotiated || state.value.connection != ConnectionState.Connected ||
+                selected == null || selected.id != destination.profileId || selected.authority != destination.authority ||
+                generation != destination.sessionGeneration
+            ) false else input?.sendDesktop(request, layout) == true
+        }
+    }
+    override val features = ConsoleFeatureBundle(this, microphone = microphone, desktop = desktop)
 
     private var generation = 0L
     private var foreground = true
@@ -299,6 +308,8 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
 
     private fun updateStreamStatus() {
         val noSignal = (hdmiSignal ?: sourceOnline) == false
+        // Never finish an in-flight launcher request blindly after the picture disappears.
+        if (noSignal && state.value.connection == ConnectionState.Connected) releaseAllInput()
         state.update { current ->
             current.copy(
                 connection = when {

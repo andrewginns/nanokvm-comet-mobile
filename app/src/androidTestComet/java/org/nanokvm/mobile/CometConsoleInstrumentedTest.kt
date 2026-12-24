@@ -9,6 +9,7 @@ import android.view.PixelCopy
 import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -42,6 +43,7 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.nanokvm.mobile.data.ProfileCatalogState
+import org.nanokvm.protocol.CometHid
 import org.nanokvm.video.CometMedia
 
 /** Exercise the production Activity, TLS inspector, profile codec, both sockets and MediaCodec.
@@ -62,6 +64,7 @@ class CometConsoleInstrumentedTest {
         val tls = HandshakeCertificates.Builder().heldCertificate(leaf).build()
         val control = AtomicReference<WebSocket>()
         val holdRetryMedia = AtomicBoolean()
+        val loseHdmiOnSearch = AtomicBoolean()
         val pendingRetryMedia = AtomicReference<WebSocket>()
         val streams = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val expire = AtomicBoolean()
@@ -103,7 +106,12 @@ class CometConsoleInstrumentedTest {
                 when {
                     bytes.hex() == "00" -> webSocket.send(byteArrayOf(-1).toByteString())
                     media && bytes.hex() == "01" && streaming -> webSocket.send(picture)
-                    !media -> frames.add(bytes.hex())
+                    !media -> {
+                        frames.add(bytes.hex())
+                        if (bytes == CometHid.key("MetaLeft", false) && loseHdmiOnSearch.compareAndSet(true, false)) {
+                            webSocket.send("""{"event_type":"streamer","event":{"streamer":{"hdmi":{"signal":false}}}}""")
+                        }
+                    }
                 }
             }
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
@@ -176,6 +184,7 @@ class CometConsoleInstrumentedTest {
                 waitForGreenPicture()
                 ui.onNodeWithTag("console-degraded-status").assertDoesNotExist()
                 ui.onNodeWithTag("microphone-stop").assertDoesNotExist()
+                exerciseQuickOpen(frames, control.get(), loseHdmiOnSearch)
                 val mic = ui.onNodeWithTag("microphone-quick-action").assertIsDisplayed()
                 val actions = ui.onNodeWithTag("console-quick-actions").fetchSemanticsNode().boundsInRoot
                 assertTrue(actions.contains(mic.fetchSemanticsNode().boundsInRoot.center))
@@ -284,6 +293,126 @@ class CometConsoleInstrumentedTest {
                 }
             }
         }
+    }
+
+    private fun exerciseQuickOpen(
+        frames: CopyOnWriteArrayList<String>,
+        control: WebSocket,
+        loseHdmiOnSearch: AtomicBoolean,
+    ) {
+        fun chord(vararg keys: String) =
+            keys.map { CometHid.key(it, true).hex() } + keys.reversed().map { CometHid.key(it, false).hex() }
+        fun expect(expected: List<String>) {
+            ui.waitUntil(6_000) { frames.size >= expected.size }
+            ui.waitForIdle()
+            assertEquals(expected, frames.toList())
+            frames.clear()
+        }
+        fun holdKeyboard() {
+            ui.onNodeWithTag("console-keyboard-action").performTouchInput {
+                longClick(durationMillis = android.view.ViewConfiguration.getLongPressTimeout() + 200L)
+            }
+            ui.onNodeWithTag("quick-query").assertIsDisplayed()
+        }
+        val layer = ui.onNodeWithTag("remote-input-layer")
+        val originalBar = ui.onNodeWithTag("console-quick-actions").fetchSemanticsNode().boundsInRoot
+        frames.clear()
+        holdKeyboard()
+        ui.onNodeWithTag("quick-query").performTextInput("left")
+        ui.onNodeWithTag("quick-best").assertTextContains("Left half")
+        assertTrue(frames.isEmpty())
+        ui.onNodeWithTag("quick-best").performClick()
+        expect(chord("MetaLeft", "ArrowLeft"))
+        ui.onNodeWithContentDescription("Show keyboard").assertExists()
+        assertEquals(originalBar, ui.onNodeWithTag("console-quick-actions").fetchSemanticsNode().boundsInRoot)
+
+        fun pinch(dx: Float? = null, cancelled: Boolean = false) {
+            layer.performTouchInput {
+                val y = height * 0.37f
+                down(0, Offset(width * 0.12f, y))
+                down(1, Offset(width * 0.88f, y))
+                updatePointerTo(0, Offset(width * 0.31f, y))
+                updatePointerTo(1, Offset(width * 0.69f, y))
+                move()
+                if (dx != null) {
+                    advanceEventTime(370)
+                    updatePointerTo(0, Offset(width * (if (cancelled) 0.12f else 0.31f + dx), y))
+                    updatePointerTo(1, Offset(width * (if (cancelled) 0.88f else 0.69f + dx), y))
+                    move()
+                }
+                up(0)
+                up(1)
+            }
+        }
+
+        pinch(0f, cancelled = true)
+        ui.onNodeWithTag("quick-open").assertDoesNotExist()
+        pinch(0.16f)
+        expect(chord("MetaLeft", "ArrowRight"))
+        pinch()
+        ui.onNodeWithTag("quick-query").assertIsDisplayed()
+        ui.onNodeWithTag("quick-arrange").performClick()
+        ui.onNodeWithTag("quick-slot-Top").performScrollTo().performClick()
+        expect(chord("MetaLeft", "ArrowUp"))
+        layer.performTouchInput {
+            for (i in 0..2) down(i, Offset(width * (0.29f + i * 0.2f), height * 0.53f))
+            for (i in 0..2) updatePointerTo(i, Offset(width * (0.29f + i * 0.2f), height * 0.32f))
+            move()
+            for (i in 0..2) up(i)
+        }
+        expect(chord("MetaLeft", "Tab"))
+        layer.performTouchInput {
+            pinch(
+                start0 = Offset(width * 0.4f, height * 0.58f), start1 = Offset(width * 0.6f, height * 0.58f),
+                end0 = Offset(width * 0.4f, height * 0.34f), end1 = Offset(width * 0.6f, height * 0.34f),
+                durationMillis = 250,
+            )
+        }
+        ui.waitUntil(5_000) { frames.isNotEmpty() }
+        assertTrue(frames.all { it.startsWith("05") })
+        ui.onNodeWithTag("quick-open").assertDoesNotExist()
+        ui.onNodeWithTag("console-controls-action").performClick()
+        ui.onNodeWithTag("console-quick-open").performScrollTo().performClick()
+        ui.onNodeWithTag("quick-query").performTextInput("xy")
+        frames.clear()
+        ui.onNodeWithTag("quick-return").performClick()
+        expect(chord("KeyX") + chord("KeyY") + chord("Enter"))
+        holdKeyboard()
+        ui.onNodeWithTag("quick-query").performTextInput("no")
+        ui.onNodeWithTag("quick-best").assertTextContains("Notepad")
+        ui.onNodeWithTag("quick-best").performClick()
+        expect(chord("MetaLeft", "KeyS") + chord("ShiftLeft", "KeyN") + chord("KeyO") +
+            chord("KeyT") + chord("KeyE") + chord("KeyP") + chord("KeyA") + chord("KeyD") + chord("Enter"))
+        holdKeyboard()
+        ui.onNodeWithTag("quick-query").performTextInput("xyz")
+        ui.onNodeWithTag("quick-search-query").performClick()
+        expect(chord("MetaLeft", "KeyS") + chord("KeyX") + chord("KeyY") + chord("KeyZ"))
+        ui.onNodeWithTag("console-keyboard-action").performTouchInput { click() }
+        ui.onNodeWithContentDescription("Show keyboard").assertExists()
+        assertTrue(frames.isEmpty())
+
+        fun verifyHdmiLossAndRestore() {
+            waitText("No HDMI signal", substring = true)
+            ui.onNodeWithTag("quick-open").assertDoesNotExist()
+            control.send("""{"event_type":"streamer","event":{"streamer":{"hdmi":{"signal":true}}}}""")
+            ui.waitUntil(5000) { ui.onAllNodesWithText("No HDMI signal", substring = true).fetchSemanticsNodes().isEmpty() }
+            waitForGreenPicture()
+        }
+        holdKeyboard()
+        ui.onNodeWithTag("quick-query").performTextReplacement("unsent")
+        control.send("""{"event_type":"streamer","event":{"streamer":{"hdmi":{"signal":false}}}}""")
+        verifyHdmiLossAndRestore()
+        assertTrue(frames.isEmpty())
+        holdKeyboard()
+        ui.onNodeWithTag("quick-host-search").assertExists()
+        ui.onNodeWithTag("quick-query").performTextReplacement("Notepad")
+        loseHdmiOnSearch.set(true)
+        ui.onNodeWithTag("quick-best").performClick()
+        verifyHdmiLossAndRestore()
+        // A later key acts as an ordering barrier for the serial writer. No text or Enter from
+        // the cancelled launcher may arrive after the picture returns.
+        ui.onNodeWithContentDescription("Tab").performTouchInput { click() }
+        expect(chord("MetaLeft", "KeyS") + chord("Tab"))
     }
 
     private fun advertiseH264(socket: WebSocket) {

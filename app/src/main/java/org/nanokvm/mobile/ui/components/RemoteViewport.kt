@@ -175,6 +175,7 @@ fun RemoteViewport(
     navigationSignal: (@Composable () -> Unit)? = null,
     expandedNavigationAction: @Composable () -> Unit = {},
     navigationActions: @Composable () -> Unit = {},
+    desktopTouch: Modifier = Modifier,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
     val normalizedScrollSensitivity = normalizeScrollSensitivity(scrollSensitivity)
@@ -513,9 +514,11 @@ fun RemoteViewport(
                         remoteWidth,
                         remoteHeight,
                         normalizedScrollSensitivity,
+                        desktopTouch != Modifier,
                     ) {
                         val scroll = RemoteScrollAccumulator(SCROLL_STEP_DP.dp.toPx(), normalizedScrollSensitivity)
                         detectTwoFingerTransformGestures(
+                            observeDesktop = desktopTouch != Modifier,
                             onStart = {
                                 scroll.reset()
                                 input.releaseAllInput()
@@ -588,6 +591,7 @@ fun RemoteViewport(
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("remote-input-layer")
+                        .then(desktopTouch)
                         .semantics {
                             contentDescription = remotePointerDescription
                             customActions = listOf(
@@ -1352,17 +1356,21 @@ private fun NavigationButton(
 }
 
 private suspend fun PointerInputScope.detectTwoFingerTransformGestures(
+    observeDesktop: Boolean,
     onStart: () -> Unit,
     onTransform: (centroid: Offset, pan: Offset, zoom: Float) -> Unit,
 ) {
     awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false)
+        // Desktop gestures are observed by the parent before the tap and drag detectors.
+        val pass = if (observeDesktop) PointerEventPass.Initial else PointerEventPass.Main
+        awaitFirstDown(requireUnconsumed = false, pass = pass)
         var transforming = false
         var previousCentroid = Offset.Zero
         var previousDistance = 0f
         var anyPressed: Boolean
         do {
-            val event = awaitPointerEvent()
+            val event = awaitPointerEvent(pass)
+            if (observeDesktop && event.changes.any { it.isConsumed }) return@awaitEachGesture
             val pressed = event.changes.filter { it.pressed }
             anyPressed = pressed.isNotEmpty()
             if (pressed.size >= 2) {

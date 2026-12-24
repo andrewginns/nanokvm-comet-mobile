@@ -53,6 +53,7 @@ import org.nanokvm.mobile.runtime.ConsoleBackend
 import org.nanokvm.mobile.runtime.NanoKvmApplianceControls
 import org.nanokvm.mobile.runtime.ConsoleMessage
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.DesktopSettings
 import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.NanoKvmAdministrationAccountSnapshot
@@ -1618,6 +1619,13 @@ private class FakeProfilesRepository(
     override suspend fun setReconnectOnLaunch(enabled: Boolean) {
         val catalog = mutableProfiles.value as ProfileCatalogState.Ready
         mutableProfiles.value = catalog.copy(reconnectOnLaunch = enabled)
+    }
+
+    override suspend fun setDesktopSettings(profile: HostProfile, settings: DesktopSettings) {
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        mutableProfiles.value = catalog.copy(
+            desktopSettings = catalog.desktopSettings + (profile.microphonePromptKey() to settings),
+        )
     }
 
     override suspend fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts) {

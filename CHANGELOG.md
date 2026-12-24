@@ -9,7 +9,14 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
-### Comet Mobile 0.1.16 (18)
+### NanoKVM Mobile 0.3.32 (42) and Comet Mobile 0.1.17 (20)
+
+- Pinch in from opposite edges and lift, or hold the existing keyboard button, to open [Quick Open](docs/QUICK_OPEN.md). Search for actions or apps locally, send a search to the connected computer, or insert text.
+- Hold the pinch and slide to arrange windows, switch apps or change desktops. Spread back out to cancel. The same controls are available by tapping **Arrange**. Swipe three fingers for Task view, the desktop or adjacent virtual desktops.
+- Windows Search is the default. Choose PowerToys Command Palette, PowerToys Run or macOS Spotlight, change any of the eight directions, or turn desktop gestures off per connection.
+- The two apps now share shortcut timing and input validation. Each uses its own KVM keyboard protocol and stops sending on session loss or input release.
+
+### NanoKVM Mobile 0.3.31 (41) and Comet Mobile 0.1.16 (18)
 
 - Opening the keyboard preserves video scale in Fit and Quick Zoom. Tap Fit to resize the picture to the available space.
 

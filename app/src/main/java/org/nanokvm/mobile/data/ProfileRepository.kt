@@ -1,6 +1,7 @@
 package org.nanokvm.mobile.data
 
 import org.nanokvm.mobile.DeviceTarget
+import org.nanokvm.mobile.runtime.DesktopSettings
 import org.nanokvm.mobile.runtime.KeySequence
 import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import android.content.Context
@@ -29,6 +30,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 private val profileStorageCorruptedKey = booleanPreferencesKey("profile_storage_corrupted")
+private const val DESKTOP_PREFIX = "desktop_shortcuts_"
+private fun desktopPreference(profileId: String) = stringPreferencesKey(DESKTOP_PREFIX + profileId)
 private const val MIC_PROMPT_PREFIX = "skip_microphone_confirmation_"
 private const val MIC_SHORTCUTS_PREFIX = "minimal_mic_shortcuts_"
 private fun micShortcutsPreference(profileId: String) = stringPreferencesKey(MIC_SHORTCUTS_PREFIX + profileId)
@@ -70,6 +73,7 @@ sealed interface ProfileCatalogState {
         val lastConnectedProfileId: String? = null,
         val skippedMicrophonePrompts: Set<String> = emptySet(),
         val minimalModeShortcuts: Map<String, MinimalModeShortcuts> = emptyMap(),
+        val desktopSettings: Map<String, DesktopSettings> = emptyMap(),
     ) : ProfileCatalogState
     data object Corrupted : ProfileCatalogState
     data object Unavailable : ProfileCatalogState
@@ -84,6 +88,7 @@ interface ProfilesRepository {
     suspend fun recordConnectedProfile(profileId: String)
     suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean)
     suspend fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts)
+    suspend fun setDesktopSettings(profile: HostProfile, settings: DesktopSettings)
 }
 
 class ProfileRepository internal constructor(
@@ -114,6 +119,11 @@ class ProfileRepository internal constructor(
                 skippedMicrophonePrompts = profiles.mapNotNullTo(mutableSetOf()) {
                     preferences[micPromptPreference(it.id)]
                 },
+                desktopSettings = profiles.mapNotNull { profile ->
+                    val record = preferences[desktopPreference(profile.id)] ?: return@mapNotNull null
+                    val settings = DesktopSettings.decode(record.substringAfter('\n', "")) ?: return@mapNotNull null
+                    record.substringBefore('\n') to settings
+                }.toMap(),
                 minimalModeShortcuts = profiles.mapNotNull {
                     preferences[micShortcutsPreference(it.id)]?.let(::decodeShortcuts)
                 }.toMap(),
@@ -135,11 +145,13 @@ class ProfileRepository internal constructor(
             val index = current.indexOfFirst { it.id == profile.id }
             val prompt = micPromptPreference(profile.id)
             val shortcuts = micShortcutsPreference(profile.id)
-            if ((preferences[prompt] != null || preferences[shortcuts] != null) &&
+            val desktop = desktopPreference(profile.id)
+            if ((preferences[prompt] != null || preferences[shortcuts] != null || preferences[desktop] != null) &&
                 current.getOrNull(index)?.microphonePromptKey() != profile.microphonePromptKey()
             ) {
                 preferences.remove(prompt)
                 preferences.remove(shortcuts)
+                preferences.remove(desktop)
             }
             if (index >= 0) current[index] = profile else current += profile
             preferences[profilesKey] = ProfileCodec.encode(current)
@@ -153,6 +165,7 @@ class ProfileRepository internal constructor(
             preferences[profilesKey] = ProfileCodec.encode(remaining)
             preferences.remove(micPromptPreference(profileId))
             preferences.remove(micShortcutsPreference(profileId))
+            preferences.remove(desktopPreference(profileId))
             if (preferences[lastConnectedProfileKey] == profileId) {
                 preferences.remove(lastConnectedProfileKey)
             }
@@ -165,7 +178,8 @@ class ProfileRepository internal constructor(
             preferences.remove(profileStorageCorruptedKey)
             preferences.remove(lastConnectedProfileKey)
             preferences.asMap().keys.filter {
-                it.name.startsWith(MIC_PROMPT_PREFIX) || it.name.startsWith(MIC_SHORTCUTS_PREFIX)
+                it.name.startsWith(MIC_PROMPT_PREFIX) || it.name.startsWith(MIC_SHORTCUTS_PREFIX) ||
+                    it.name.startsWith(DESKTOP_PREFIX)
             }.forEach { preferences.remove(it) }
             preferences[profilesKey] = ProfileCodec.encode(emptyList())
         }
@@ -190,14 +204,14 @@ class ProfileRepository internal constructor(
     }
 
     override suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) =
-        editMicrophonePreferences(profile) { preferences, destination ->
+        editDestinationPreferences(profile) { preferences, destination ->
             val key = micPromptPreference(profile.id)
             if (skip) preferences[key] = destination
             else if (preferences[key] == destination) preferences.remove(key)
         }
 
     override suspend fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts) =
-        editMicrophonePreferences(profile) { preferences, destination ->
+        editDestinationPreferences(profile) { preferences, destination ->
             val key = micShortcutsPreference(profile.id)
             if (shortcuts == MinimalModeShortcuts.Default) {
                 if (preferences[key]?.substringBefore('\n') == destination) preferences.remove(key)
@@ -206,7 +220,18 @@ class ProfileRepository internal constructor(
             }
         }
 
-    private suspend fun editMicrophonePreferences(
+    override suspend fun setDesktopSettings(profile: HostProfile, settings: DesktopSettings) =
+        editDestinationPreferences(profile) { preferences, destination ->
+            val key = desktopPreference(profile.id)
+            // Only explicit preferences are durable. Queries and inserted text stay in memory.
+            if (settings == DesktopSettings()) {
+                if (preferences[key]?.substringBefore('\n') == destination) preferences.remove(key)
+            } else {
+                preferences[key] = destination + "\n" + settings.encode()
+            }
+        }
+
+    private suspend fun editDestinationPreferences(
         profile: HostProfile,
         edit: (MutablePreferences, String) -> Unit,
     ) = withContext(ioDispatcher) {

@@ -134,7 +134,16 @@ internal class NanoKvmConsoleBackend internal constructor(
 
     private val mutableSession = MutableStateFlow(BackendSession())
     override val session: StateFlow<BackendSession> = mutableSession.asStateFlow()
+    private val desktop = object : DesktopControls {
+        override fun available(session: BackendSession) =
+            session.connection == ConnectionState.Connected && session.videoFirstFrameMillis != null &&
+                session.status !is ConsoleMessage.ConnectingVideo
+
+        override fun send(destination: ApprovedCoreDestination, request: DesktopRequest, layout: KeyboardLayout) =
+            sendDesktop(destination, request, layout)
+    }
     override val features = ConsoleFeatureBundle(
+        desktop = desktop,
         core = this,
         phase3 = this,
         administration = this,
@@ -217,6 +226,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     private val pasteOperations = PasteOperationTracker()
     private var activePaste: ActivePasteOperation? = null
     private var queuedKeyboardTail: Job? = null
+    private var desktopGeneration = 0L
     private var activeConnectJob: Job? = null
     private var video: NanoKvmVideoSession? = null
     private var activeVideoListener: SessionBoundVideoListener? = null
@@ -589,7 +599,10 @@ internal class NanoKvmConsoleBackend internal constructor(
 
     override fun detachVideoSurface(surface: Surface) {
         synchronized(stateLock) {
-            if (this.surface === surface) this.surface = null
+            if (this.surface === surface) {
+                this.surface = null
+                desktopGeneration++
+            }
         }
         scope.launch {
             lifecycleMutex.withLock {
@@ -771,6 +784,60 @@ internal class NanoKvmConsoleBackend internal constructor(
                 restoredKeyboard = keyboardState.snapshot(),
             )
         }
+    }
+
+    /** Take a snapshot of the approved connection before joining the ordinary HID queue.
+     * The queue serialises the complete command with keyboard, click and paste work. A video
+     * interruption or explicit input release also retires pending keys within a live socket. */
+    private fun sendDesktop(
+        destination: ApprovedCoreDestination,
+        request: DesktopRequest,
+        layout: KeyboardLayout,
+    ): Boolean {
+        val command = DesktopCommand.prepare(request, layout) ?: return false
+        val socket: NanoKvmInputSocket
+        val epoch: Long
+        val owner: Long
+        synchronized(stateLock) {
+            socket = input ?: return false
+            if (!canSendDesktopLocked(destination, socket) || activePaste != null) return false
+            epoch = commandAcceptanceEpoch
+            owner = desktopGeneration
+        }
+
+        fun send(modifiers: Set<HidModifier>, keys: List<HidUsage>): Boolean = synchronized(stateLock) {
+            if (epoch != commandAcceptanceEpoch || owner != desktopGeneration ||
+                !canSendDesktopLocked(destination, socket)
+            ) return@synchronized false
+            // NanoKVM accepts a complete boot report followed by an all-keys release. Neither
+            // half of the pair may be retried as a new shortcut, even on a partial send.
+            val sent = try {
+                socket.sendKeyboardChord(modifiers, keys)
+            } catch (_: Exception) {
+                false
+            }
+            if (!sent) {
+                desktopGeneration++
+                runCatching { socket.sendKeyboard(HidKeyboardReport.released()) }
+            }
+            sent
+        }
+
+        return queueKeyboardCommandAfterPaste {
+            command.execute(
+                chord = { chord ->
+                    send(chord.mapNotNull { it.toModifier() }.toSet(), chord.mapNotNull { it.toUsage() })
+                },
+                stroke = { stroke -> send(stroke.modifiers, listOf(stroke.usage)) },
+            )
+        } != null
+    }
+
+    private fun canSendDesktopLocked(destination: ApprovedCoreDestination, socket: NanoKvmInputSocket): Boolean {
+        check(Thread.holdsLock(stateLock))
+        return input === socket && socket.state.value is InputConnectionState.Connected &&
+            currentSessionBindingLocked()?.let(destination::matches) == true &&
+            desktop.available(mutableSession.value) && pressedMouseButtons.isEmpty() && keyboardState.isIdle()
     }
 
     override fun typeCommittedText(text: String, layout: KeyboardLayout) {
@@ -980,6 +1047,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     }
 
     override fun releaseAllInput() {
+        synchronized(stateLock) { desktopGeneration++ }
         queueKeyboardCommandAfterPaste {
             releaseAllInputNow()
         }
@@ -2800,7 +2868,10 @@ internal class NanoKvmConsoleBackend internal constructor(
     private fun beginVideoCloseLocked(): CompletableFuture<Unit>? {
         activeVideoListener?.invalidate()
         activeVideoListener = null
-        val oldVideo = synchronized(stateLock) { video.also { video = null } } ?: return null
+        val oldVideo = synchronized(stateLock) {
+            desktopGeneration++
+            video.also { video = null }
+        } ?: return null
         return oldVideo.closeAndAwaitDecoderRelease()
     }
 
@@ -6046,6 +6117,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     private val videoListener = object : NanoKvmVideoListener {
         override fun onStatusChanged(status: NanoKvmVideoStatus) {
             if (closed) return
+            if (status !is NanoKvmVideoStatus.Streaming) synchronized(stateLock) { desktopGeneration++ }
             when (status) {
                 is NanoKvmVideoStatus.Connecting -> {
                     if (status.transport == NanoKvmVideoTransport.MJPEG) {
@@ -6186,6 +6258,7 @@ internal class NanoKvmConsoleBackend internal constructor(
 
         override fun onVideoStalled(transport: NanoKvmVideoTransport) {
             if (closed) return
+            synchronized(stateLock) { desktopGeneration++ }
             updateSessionFromVideo { it.recordVideoStall() }
         }
     }

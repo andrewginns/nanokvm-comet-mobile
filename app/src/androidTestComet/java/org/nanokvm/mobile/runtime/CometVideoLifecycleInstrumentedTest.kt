@@ -28,6 +28,7 @@ import okhttp3.tls.HeldCertificate
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -69,6 +70,40 @@ class CometVideoLifecycleInstrumentedTest {
                 mic.start(target)
                 assertEquals(MicrophoneState.Off, mic.state.value)
                 assertEquals(1, peer.usbReads.get())
+            } finally {
+                backend.closeAndAwait()
+            }
+        }
+    }
+
+    @Test fun desktopActionsRequireTheCurrentApprovedForegroundSessionAndHdmi() = runBlocking {
+        Peer().use { peer ->
+            val backend = CometConsoleBackend(InstrumentationRegistry.getInstrumentation().targetContext)
+            try {
+                val profile = peer.connect(backend)
+                val target = ApprovedCoreDestination(profile.id, profile.authority, backend.session.value.sessionGeneration)
+                val desktop = checkNotNull(backend.features.desktop)
+                val request = DesktopRequest.Search(DesktopLauncher.WindowsSearch, "")
+                fun send(to: ApprovedCoreDestination) = desktop.send(to, request, KeyboardLayout.Us)
+                assertFalse(send(target.copy(profileId = "stale")))
+                assertFalse(send(target.copy(authority = "other.local")))
+                assertFalse(send(target.copy(sessionGeneration = target.sessionGeneration + 1)))
+                peer.signal(false)
+                withTimeout(5000) { backend.session.first { it.connection == ConnectionState.Degraded } }
+                assertFalse(send(target))
+                peer.signal(true)
+                withTimeout(5000) { backend.session.first { it.connection == ConnectionState.Connected } }
+                assertTrue(send(target))
+
+                backend.setForeground(false)
+                assertFalse(send(target))
+                backend.setForeground(true)
+                assertTrue(peer.secondMediaOpen.await(6, TimeUnit.SECONDS))
+                assertFalse(send(target.copy(sessionGeneration = backend.session.value.sessionGeneration)))
+                peer.advertiseVideo()
+                val current = withTimeout(5000) { backend.session.first { it.connection == ConnectionState.Connected } }
+                assertFalse(send(target))
+                assertTrue(send(target.copy(sessionGeneration = current.sessionGeneration)))
             } finally {
                 backend.closeAndAwait()
             }

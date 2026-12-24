@@ -24,6 +24,10 @@ Entering minimal mode sends **Ctrl+Shift+Space** to the focused window on the co
 
 While the mic is live, the **Backspace** and **Enter** buttons beside Stop send keyboard input to the connected computer. Use them with the same care as the remote keyboard. Enter can submit a message or run a command in the focused window.
 
+## Quick Open
+
+The app saves the selected launcher, gesture choice and custom directions, including labels, key sequences and app names, in private DataStore for this connection. The app discards the search field when the panel closes. Choosing an action sends its keys to the connected computer via Comet. Choosing a named app also sends Enter to accept the first launcher result. The computer and its search provider may record what you send.
+
 ## Console and shared text
 
 The app decodes remote video for display. Keyboard, pointer and approved text input go to the selected appliance. Clipboard reads are initiated by the user. Android shared text and clipboard text open a local editor for preview and confirmation. The app keeps pending text in memory and discards it when the target or session changes. Disconnecting ends the local transport and forgets its cookie. The appliance controls its server-side session lifetime.

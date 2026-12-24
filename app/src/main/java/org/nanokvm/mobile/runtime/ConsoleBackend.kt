@@ -331,6 +331,7 @@ class ConsoleFeatureBundle internal constructor(
     internal val offlineUpdate: NanoKvmOfflineUpdateFeatureOwner? = null,
     internal val passwordChange: NanoKvmPasswordChangeFeatureOwner? = null,
     internal val microphone: MicrophoneControls? = null,
+    internal val desktop: DesktopControls? = null,
 )
 
 internal sealed interface MicrophoneState {

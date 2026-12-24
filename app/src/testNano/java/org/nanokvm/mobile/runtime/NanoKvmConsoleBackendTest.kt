@@ -1085,7 +1085,7 @@ class NanoKvmConsoleBackendTest {
     }
 }
 
-private fun reflectedEmptyCapabilities(): NanoKvmServerCapabilities {
+internal fun reflectedEmptyCapabilities(): NanoKvmServerCapabilities {
     val constructor = NanoKvmServerCapabilities::class.java.declaredConstructors
         .single { it.parameterTypes.size == 2 }
         .apply { isAccessible = true }

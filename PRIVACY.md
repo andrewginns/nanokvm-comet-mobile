@@ -42,6 +42,12 @@ data from the app.
 - Keyboard, pointer, paste, GPIO, and power actions are sent directly to the
   selected NanoKVM. They are not queued for later replay or sent to the
   maintainers.
+- Quick Open stores your launcher, gesture choice and custom directions,
+  including labels, key sequences and app names, in private DataStore for
+  this connection. The app discards the search field when the panel closes.
+  Choosing an action sends its keys to the connected computer via NanoKVM.
+  Choosing a named app also sends Enter to accept the first launcher result.
+  The computer and its search provider may record what you send.
 - The app reads Android clipboard text only after the user chooses the phone
   clipboard action. Plain-text share intents are removed from the Activity
   intent immediately. Normalized clipboard/share text above 65,536 UTF-8 bytes

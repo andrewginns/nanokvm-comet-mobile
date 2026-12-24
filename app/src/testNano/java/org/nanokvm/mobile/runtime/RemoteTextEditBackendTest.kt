@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import okhttp3.Request
@@ -24,6 +25,10 @@ import org.nanokvm.protocol.InputConnectionState
 import org.nanokvm.protocol.NanoKvmClient
 import org.nanokvm.protocol.NanoKvmEndpoint
 import org.nanokvm.protocol.NanoKvmInputSocket
+import org.nanokvm.protocol.VmInfo
+import org.nanokvm.video.NanoKvmVideoListener
+import org.nanokvm.video.NanoKvmVideoStatus
+import org.nanokvm.video.NanoKvmVideoTransport
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RemoteTextEditBackendTest {
@@ -350,11 +355,195 @@ class RemoteTextEditBackendTest {
         }
     }
 
+    @Test
+    fun desktopLaunchKeepsClicksAndFollowingTypingBehindTheFinalRelease() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val desktop = fixture.bindDesktop()
+            assertTrue(desktop.send(fixture.target, DesktopRequest.Launch(DesktopLauncher.WindowsSearch, "A1"), KeyboardLayout.Us))
+            fixture.backend.typeCommittedText("b", KeyboardLayout.Us)
+            fixture.backend.clickAbsolute(12, 34, MouseButton.Left)
+            advanceTimeBy(500)
+            fixture.assertPair(0, HidUsage.S, HidModifier.LEFT_SUPER)
+            assertEquals(2, fixture.socket.frames.size)
+            advanceTimeBy(12)
+            fixture.assertPair(1, HidUsage.A, HidModifier.LEFT_SHIFT)
+            advanceTimeBy(480)
+            fixture.assertPair(2, HidUsage.DIGIT_1)
+            assertEquals(6, fixture.socket.frames.size)
+            advanceUntilIdle()
+            fixture.assertPair(3, HidUsage.ENTER)
+            fixture.assertPair(4, HidUsage.B)
+            assertEquals(13, fixture.socket.frames.size)
+            assertArrayEquals(AbsoluteMouseReport.create(x = 12, y = 34).toWireFrame(), fixture.socket.frames.last())
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun searchNeverSubmitsAndInsertUsesTheRequestedLayout() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val desktop = fixture.bindDesktop()
+            assertTrue(desktop.send(fixture.target, DesktopRequest.Search(DesktopLauncher.Spotlight, "a"), KeyboardLayout.Us))
+            assertTrue(desktop.send(fixture.target, DesktopRequest.Search(DesktopLauncher.PowerToysRun, ""), KeyboardLayout.Us))
+            assertTrue(desktop.send(fixture.target, DesktopRequest.Insert("@£", pressReturn = true), KeyboardLayout.Uk))
+            advanceUntilIdle()
+            fixture.assertPair(0, HidUsage.SPACE, HidModifier.LEFT_SUPER)
+            fixture.assertPair(1, HidUsage.A)
+            fixture.assertPair(2, HidUsage.SPACE, HidModifier.LEFT_ALT)
+            fixture.assertPair(3, HidUsage.APOSTROPHE, HidModifier.LEFT_SHIFT)
+            fixture.assertPair(4, HidUsage.DIGIT_3, HidModifier.LEFT_SHIFT)
+            fixture.assertPair(5, HidUsage.ENTER)
+            assertEquals(12, fixture.socket.frames.size)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun snapDesktopAndCustomChordsUseCompleteBootReports() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val desktop = fixture.bindDesktop()
+            val keys = checkNotNull(parseDesktopShortcut("Win+Left, Ctrl+Win+Right, Ctrl+K, Ctrl+S"))
+            assertTrue(desktop.send(fixture.target, DesktopRequest.Keys(keys), KeyboardLayout.Us))
+            advanceTimeBy(KeySequence.INTERVAL_MS)
+            assertEquals(2, fixture.socket.frames.size)
+            advanceUntilIdle()
+            fixture.assertPair(0, HidUsage.ARROW_LEFT, HidModifier.LEFT_SUPER)
+            fixture.assertPair(1, HidUsage.ARROW_RIGHT, HidModifier.LEFT_CONTROL, HidModifier.LEFT_SUPER)
+            fixture.assertPair(2, HidUsage.K, HidModifier.LEFT_CONTROL)
+            fixture.assertPair(3, HidUsage.S, HidModifier.LEFT_CONTROL)
+            assertEquals(8, fixture.socket.frames.size)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun badQueriesHeldInputAndStaleDestinationsCannotStartDesktopShortcuts() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val desktop = fixture.bindDesktop()
+            val target = fixture.target
+            val launcher = DesktopLauncher.WindowsSearch
+            val open = DesktopRequest.Search(launcher, "ab")
+            for (wrong in listOf(target.copy(profileId = "other"), target.copy(authority = "other.invalid"),
+                target.copy(sessionGeneration = 1))) {
+                assertFalse(desktop.send(wrong, open, KeyboardLayout.Us))
+            }
+            for (bad in listOf(
+                DesktopRequest.Keys(KeySequence.Empty), DesktopRequest.Search(launcher, "a\nb"),
+                DesktopRequest.Insert("", true), DesktopRequest.Launch(launcher, "a/b"),
+                DesktopRequest.Search(launcher, "a".repeat(257)), DesktopRequest.Search(launcher, "a£"),
+            )) {
+                assertFalse(desktop.send(target, bad, KeyboardLayout.Us))
+            }
+            val active = fixture.session.value
+            fixture.session.value = active.copy(videoFirstFrameMillis = null)
+            assertFalse(desktop.send(target, open, KeyboardLayout.Us))
+            fixture.session.value = active.copy(connection = ConnectionState.Degraded)
+            assertFalse(desktop.send(target, open, KeyboardLayout.Us))
+            fixture.session.value = active
+            advanceUntilIdle()
+            assertTrue(fixture.socket.frames.isEmpty())
+            for (key in listOf(RemoteKey.RightAlt, RemoteKey.X)) {
+                fixture.backend.key(key, true)
+                advanceUntilIdle()
+                assertFalse(desktop.send(target, open, KeyboardLayout.Us))
+                fixture.backend.key(key, false)
+            }
+            fixture.backend.mouseButton(MouseButton.Left, true)
+            advanceUntilIdle()
+            assertFalse(desktop.send(target, open, KeyboardLayout.Us))
+            fixture.backend.mouseButton(MouseButton.Left, false)
+            advanceUntilIdle()
+            assertEquals(6, fixture.socket.frames.size)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
+    fun changingSessionLosingVideoOrReleasingInputCancelsDeferredTypingAndEnter() = runTest {
+        for (stop in 0..5) {
+            val fixture = Fixture(StandardTestDispatcher(testScheduler))
+            try {
+                val desktop = fixture.bindDesktop()
+                val action = DesktopRequest.Launch(DesktopLauncher.WindowsSearch, "Ab")
+                assertTrue(desktop.send(fixture.target, action, KeyboardLayout.Us))
+                advanceTimeBy(if (stop % 2 == 0) 100 else 750)
+                val before = fixture.socket.frames.size
+                assertEquals(if (stop % 2 == 0) 2 else 6, before)
+                when (stop) {
+                    0 -> fixture.session.value = fixture.session.value.copy(sessionGeneration = 99)
+                    1 -> fixture.backend.setField("commandAcceptanceEpoch", 99L)
+                    2 -> fixture.backend.setField("foreground", false)
+                    3 -> fixture.backend.releaseAllInput()
+                    4 -> fixture.session.value = fixture.session.value.copy(connection = ConnectionState.Degraded)
+                    5 -> {
+                        val listener = fixture.backend.field("videoListener") as NanoKvmVideoListener
+                        listener.onStatusChanged(NanoKvmVideoStatus.Connecting(NanoKvmVideoTransport.H264))
+                        listener.onStatusChanged(NanoKvmVideoStatus.Streaming(NanoKvmVideoTransport.H264))
+                    }
+                }
+                advanceUntilIdle()
+                assertEquals("interruption $stop", before + if (stop == 3) 2 else 0, fixture.socket.frames.size)
+                assertArrayEquals(HidKeyboardReport.released().toWireFrame(), fixture.socket.frames[before - 1])
+            } finally {
+                fixture.close()
+            }
+        }
+    }
+
+    @Test
+    fun rejectedDesktopKeyOrReleaseStopsTheSequenceAndAttemptsOnlyASafetyRelease() = runTest {
+        for (rejection in 1..4) {
+            val fixture = Fixture(StandardTestDispatcher(testScheduler))
+            try {
+                val desktop = fixture.bindDesktop()
+                fixture.socket.rejectAttempt = rejection
+                val action = DesktopRequest.Launch(DesktopLauncher.WindowsSearch, "Ab")
+                assertTrue(desktop.send(fixture.target, action, KeyboardLayout.Us))
+                advanceUntilIdle()
+                assertEquals(rejection + 1, fixture.socket.frames.size)
+                assertArrayEquals(HidKeyboardReport.released().toWireFrame(), fixture.socket.frames.last())
+            } finally {
+                fixture.close()
+            }
+        }
+    }
+
     private class Fixture(dispatcher: CoroutineDispatcher) {
         private val client = NanoKvmClient.create(NanoKvmEndpoint.parse("https://nanokvm.invalid"))
         private val input = client.newInputSocket()
         val socket = RecordingSocket()
         val backend = NanoKvmConsoleBackend(dispatcher, ReconnectPolicy(listOf(0L), jitterFraction = 0.0))
+
+        val target = ApprovedCoreDestination("desktop", "nanokvm.invalid", 8L)
+        @Suppress("UNCHECKED_CAST")
+        val session = backend.field("mutableSession") as MutableStateFlow<BackendSession>
+
+        fun bindDesktop(): DesktopControls {
+            backend.setField(
+                "authenticatedSession",
+                AuthenticatedNanoKvmSession(
+                    client, target.profileId, target.authority, VmInfo(application = "2.4.3"), reflectedEmptyCapabilities(),
+                ),
+            )
+            session.value = session.value.copy(sessionGeneration = target.sessionGeneration, videoFirstFrameMillis = 30L)
+            return checkNotNull(backend.features.desktop)
+        }
+
+        fun assertPair(index: Int, usage: HidUsage, vararg modifiers: HidModifier) {
+            assertArrayEquals(
+                HidKeyboardReport.create(modifiers.toSet(), listOf(usage)).toWireFrame(),
+                socket.frames[index * 2],
+            )
+            assertArrayEquals(HidKeyboardReport.released().toWireFrame(), socket.frames[index * 2 + 1])
+        }
 
         init {
             input.setField("socket", socket)
@@ -363,8 +552,6 @@ class RemoteTextEditBackendTest {
             inputState.value = InputConnectionState.Connected
             backend.setField("input", input)
             backend.setField("acceptingCommands", true)
-            @Suppress("UNCHECKED_CAST")
-            val session = backend.field("mutableSession") as MutableStateFlow<BackendSession>
             session.value = BackendSession(connection = ConnectionState.Connected)
         }
 

@@ -63,6 +63,7 @@ import org.nanokvm.mobile.R
 import org.nanokvm.mobile.clipboard.ClipboardGateway
 import org.nanokvm.mobile.data.HostProfile
 import org.nanokvm.mobile.data.microphonePromptKey
+import org.nanokvm.mobile.runtime.DesktopSettings
 import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.security.CredentialAuthenticator
 import org.nanokvm.mobile.ui.components.ConnectionPulse
@@ -219,6 +220,14 @@ fun NanoKvmApp(
                         onSkipMicrophoneConfirmationChange = {
                             viewModel.setSkipMicrophoneConfirmation(screen.profile, it)
                         },
+                        desktopSettings = when {
+                            state.profileStorageIssue != null -> DesktopSettings(gestures = false)
+                            state.desktopSettings.isEmpty() -> DesktopSettings()
+                            else -> state.desktopSettings[remember(screen.profile) {
+                                screen.profile.microphonePromptKey()
+                            }] ?: DesktopSettings()
+                        },
+                        onDesktopSettingsChange = { viewModel.setDesktopSettings(screen.profile, it) },
                         minimalModeShortcuts = when {
                             state.profileStorageIssue != null -> MinimalModeShortcuts.Disabled
                             state.minimalModeShortcuts.isEmpty() -> MinimalModeShortcuts.Default

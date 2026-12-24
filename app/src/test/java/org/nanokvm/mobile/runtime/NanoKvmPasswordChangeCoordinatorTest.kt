@@ -456,6 +456,7 @@ private class FakeProfilesRepository(
     override suspend fun setReconnectOnLaunch(enabled: Boolean) = error("unused")
 
     override suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) = error("unused")
+    override suspend fun setDesktopSettings(profile: HostProfile, settings: DesktopSettings) = error("unused")
     override suspend fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts) = error("unused")
 
     override suspend fun recordConnectedProfile(profileId: String) = error("unused")
