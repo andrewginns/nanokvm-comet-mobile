@@ -15,6 +15,7 @@ releases record the exact tag, APK and build that shipped.
 - Hold the pinch and slide to arrange windows, switch apps or change desktops. Spread back out to cancel. The same controls are available by tapping **Arrange**. Swipe three fingers for Task view, the desktop or adjacent virtual desktops.
 - Windows Search is the default. Choose PowerToys Command Palette, PowerToys Run or macOS Spotlight, change any of the eight directions, or turn desktop gestures off per connection.
 - The two apps now share shortcut timing and input validation. Each uses its own KVM keyboard protocol and stops sending on session loss or input release.
+- NanoKVM now clears an expired session’s in-memory token before showing that sign-in is required again.
 
 ### NanoKVM Mobile 0.3.31 (41) and Comet Mobile 0.1.16 (18)
 

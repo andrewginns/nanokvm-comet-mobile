@@ -35,6 +35,7 @@ import org.nanokvm.protocol.KeyboardLayout as ProtocolKeyboardLayout
 import org.nanokvm.protocol.PacedCommittedTextProgress
 import org.nanokvm.protocol.PacedCommittedTextResult
 import org.nanokvm.protocol.NanoKvmServerCapabilities
+import org.nanokvm.protocol.SessionTokenStore
 import org.nanokvm.protocol.VmInfo
 import org.nanokvm.video.H264FrameDropReason
 import org.nanokvm.video.NanoKvmVideoFailureReason
@@ -541,7 +542,21 @@ class NanoKvmConsoleBackendTest {
 
     @Test
     fun `current input websocket 401 tears down once after command barrier closes`() = runBlocking {
-        val tokenStore = InMemorySessionTokenStore("input-websocket-session-token")
+        val backend = NanoKvmConsoleBackend(
+            workerDispatcher = Dispatchers.Unconfined,
+            reconnectPolicy = ReconnectPolicy(listOf(0L), jitterFraction = 0.0),
+        )
+        val store = InMemorySessionTokenStore("input-websocket-session-token")
+        // Record the order at the write itself so this check cannot pass by scheduler luck.
+        val expiredAtClear = mutableListOf<Boolean>()
+        val tokenStore = object : SessionTokenStore by store {
+            override fun write(token: String?) {
+                if (token == null) {
+                    expiredAtClear.add(backend.session.value.status == ConsoleMessage.AuthenticationExpired)
+                }
+                store.write(token)
+            }
+        }
         val client = NanoKvmClient.create(
             endpoint = NanoKvmEndpoint.parse("https://127.0.0.1:9"),
             tokenStore = tokenStore,
@@ -552,10 +567,6 @@ class NanoKvmConsoleBackendTest {
             authority = "127.0.0.1:9",
             vmInfo = VmInfo(application = "2.4.3"),
             capabilities = reflectedEmptyCapabilities(),
-        )
-        val backend = NanoKvmConsoleBackend(
-            workerDispatcher = Dispatchers.Unconfined,
-            reconnectPolicy = ReconnectPolicy(listOf(0L), jitterFraction = 0.0),
         )
         backend.setPrivateField("authenticatedSession", authenticatedSession)
         // Reconnect preparation has already closed this barrier when a handshake 401 arrives.
@@ -581,6 +592,7 @@ class NanoKvmConsoleBackendTest {
 
         assertEquals(ConnectionState.Failed, backend.session.value.connection)
         assertEquals(55L, backend.session.value.sessionGeneration)
+        assertEquals(listOf(false), expiredAtClear)
         assertEquals(null, tokenStore.read())
         assertEquals(ConsoleMessage.AuthenticationExpired, backend.session.value.status)
         backend.closeAndAwait()

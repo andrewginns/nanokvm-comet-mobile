@@ -5949,7 +5949,7 @@ internal class NanoKvmConsoleBackend internal constructor(
      * terminal failure paths are delivered, but the current generation still must forget its token.
      */
     private fun expireAuthenticatedSession(expectedBinding: NanoKvmSessionBinding): Boolean {
-        val expiredSession = synchronized(stateLock) {
+        val expiredTransport = synchronized(stateLock) {
             val active = authenticatedSession
             val current = mutableSession.value
             if (
@@ -5963,14 +5963,16 @@ internal class NanoKvmConsoleBackend internal constructor(
             acceptingCommands = false
             commandAcceptanceEpoch++
             authenticatedSession = null
+            // Observers can resume as soon as the failed state is published.
+            val transport = active.beginClose()
             mutableSession.value = BackendSession(
                 connection = ConnectionState.Failed,
                 sessionGeneration = expectedBinding.sessionGeneration,
                 status = ConsoleMessage.AuthenticationExpired,
             )
-            active
+            transport
         }
-        expiredSession.close()
+        expiredTransport?.close()
         closeScope.launch {
             lifecycleMutex.withLock {
                 val stillExpired = synchronized(stateLock) {
