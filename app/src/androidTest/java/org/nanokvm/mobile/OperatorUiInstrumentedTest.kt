@@ -94,8 +94,9 @@ class OperatorUiInstrumentedTest {
             .assertIsDisplayed()
             .performClick()
         composeRule.onNodeWithTag("operator-surface").assertIsDisplayed()
+        val appliance = if (composeRule.activity.packageName == "org.cometkvm.mobile") "Comet" else "NanoKVM"
         composeRule.onNodeWithText(
-            "High risk: NanoKVM opens an unrestricted root shell on the appliance. Commands and scripts can damage the device, expose credentials, or interrupt KVM access. Nothing is sandboxed, replayed, or restored after backgrounding.",
+            "High risk: $appliance opens an unrestricted root shell on the appliance. Commands and scripts can damage the device, expose credentials, or interrupt KVM access. Nothing is sandboxed, replayed, or restored after backgrounding.",
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("operator-surface").performScrollToKey(1L)
         composeRule.onNodeWithText("health-check.sh")

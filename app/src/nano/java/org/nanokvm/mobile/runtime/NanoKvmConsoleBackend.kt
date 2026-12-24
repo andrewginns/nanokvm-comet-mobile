@@ -227,6 +227,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     private var activePaste: ActivePasteOperation? = null
     private var queuedKeyboardTail: Job? = null
     private var desktopGeneration = 0L
+    private var desktopVideoStreaming = false
     private var activeConnectJob: Job? = null
     private var video: NanoKvmVideoSession? = null
     private var activeVideoListener: SessionBoundVideoListener? = null
@@ -835,7 +836,7 @@ internal class NanoKvmConsoleBackend internal constructor(
 
     private fun canSendDesktopLocked(destination: ApprovedCoreDestination, socket: NanoKvmInputSocket): Boolean {
         check(Thread.holdsLock(stateLock))
-        return input === socket && socket.state.value is InputConnectionState.Connected &&
+        return desktopVideoStreaming && input === socket && socket.state.value is InputConnectionState.Connected &&
             currentSessionBindingLocked()?.let(destination::matches) == true &&
             desktop.available(mutableSession.value) && pressedMouseButtons.isEmpty() && keyboardState.isIdle()
     }
@@ -1047,9 +1048,10 @@ internal class NanoKvmConsoleBackend internal constructor(
     }
 
     override fun releaseAllInput() {
+        // Retire an active launch immediately. Commands queued after this release may proceed.
         synchronized(stateLock) { desktopGeneration++ }
         queueKeyboardCommandAfterPaste {
-            releaseAllInputNow()
+            releaseAllInputNow(retireDesktop = false)
         }
     }
 
@@ -2869,6 +2871,7 @@ internal class NanoKvmConsoleBackend internal constructor(
         activeVideoListener?.invalidate()
         activeVideoListener = null
         val oldVideo = synchronized(stateLock) {
+            desktopVideoStreaming = false
             desktopGeneration++
             video.also { video = null }
         } ?: return null
@@ -5867,12 +5870,16 @@ internal class NanoKvmConsoleBackend internal constructor(
         return queued
     }
 
-    private fun releaseAllInputNow(socket: NanoKvmInputSocket? = synchronized(stateLock) { input }) {
+    private fun releaseAllInputNow(
+        socket: NanoKvmInputSocket? = synchronized(stateLock) { input },
+        retireDesktop: Boolean = true,
+    ) {
         val keyboardRelease: HidKeyboardReport
         val absolute: Boolean
         val x: Int
         val y: Int
         synchronized(stateLock) {
+            if (retireDesktop) desktopGeneration++
             keyboardRelease = keyboardState.releaseAll()
             pressedMouseButtons.clear()
             absolute = usedAbsoluteMouse
@@ -6117,7 +6124,11 @@ internal class NanoKvmConsoleBackend internal constructor(
     private val videoListener = object : NanoKvmVideoListener {
         override fun onStatusChanged(status: NanoKvmVideoStatus) {
             if (closed) return
-            if (status !is NanoKvmVideoStatus.Streaming) synchronized(stateLock) { desktopGeneration++ }
+            synchronized(stateLock) {
+                // HID may stay connected while the video transport stops or changes.
+                desktopVideoStreaming = status is NanoKvmVideoStatus.Streaming
+                if (!desktopVideoStreaming) desktopGeneration++
+            }
             when (status) {
                 is NanoKvmVideoStatus.Connecting -> {
                     if (status.transport == NanoKvmVideoTransport.MJPEG) {
@@ -6258,7 +6269,10 @@ internal class NanoKvmConsoleBackend internal constructor(
 
         override fun onVideoStalled(transport: NanoKvmVideoTransport) {
             if (closed) return
-            synchronized(stateLock) { desktopGeneration++ }
+            synchronized(stateLock) {
+                desktopVideoStreaming = false
+                desktopGeneration++
+            }
             updateSessionFromVideo { it.recordVideoStall() }
         }
     }

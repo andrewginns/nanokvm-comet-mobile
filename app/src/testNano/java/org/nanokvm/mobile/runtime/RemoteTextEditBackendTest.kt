@@ -499,6 +499,35 @@ class RemoteTextEditBackendTest {
     }
 
     @Test
+    fun stoppedVideoRefusesNewCommandsAndRecoveryNeverSubmitsAnOldAppName() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val desktop = fixture.bindDesktop()
+            val listener = fixture.backend.field("videoListener") as NanoKvmVideoListener
+            val launch = DesktopRequest.Launch(DesktopLauncher.WindowsSearch, "A")
+            assertTrue(desktop.send(fixture.target, launch, KeyboardLayout.Us))
+            advanceTimeBy(550)
+            fixture.assertPair(0, HidUsage.S, HidModifier.LEFT_SUPER)
+            fixture.assertPair(1, HidUsage.A, HidModifier.LEFT_SHIFT)
+            listener.onStatusChanged(NanoKvmVideoStatus.Stopped)
+            assertEquals(ConnectionState.Connected, fixture.session.value.connection)
+            assertFalse(desktop.send(fixture.target, launch, KeyboardLayout.Us))
+            listener.onStatusChanged(NanoKvmVideoStatus.Streaming(NanoKvmVideoTransport.MJPEG))
+            advanceUntilIdle()
+            assertEquals(4, fixture.socket.frames.size)
+            // A prior queued release must not suppress a fresh request on the recovered stream.
+            fixture.backend.releaseAllInput()
+            val snap = DesktopRequest.Keys(checkNotNull(parseDesktopShortcut("Win+Right")))
+            assertTrue(desktop.send(fixture.target, snap, KeyboardLayout.Us))
+            advanceUntilIdle()
+            assertEquals(8, fixture.socket.frames.size)
+            fixture.assertPair(3, HidUsage.ARROW_RIGHT, HidModifier.LEFT_SUPER)
+        } finally {
+            fixture.close()
+        }
+    }
+
+    @Test
     fun rejectedDesktopKeyOrReleaseStopsTheSequenceAndAttemptsOnlyASafetyRelease() = runTest {
         for (rejection in 1..4) {
             val fixture = Fixture(StandardTestDispatcher(testScheduler))
@@ -534,6 +563,8 @@ class RemoteTextEditBackendTest {
                 ),
             )
             session.value = session.value.copy(sessionGeneration = target.sessionGeneration, videoFirstFrameMillis = 30L)
+            val listener = backend.field("videoListener") as NanoKvmVideoListener
+            listener.onStatusChanged(NanoKvmVideoStatus.Streaming(NanoKvmVideoTransport.H264))
             return checkNotNull(backend.features.desktop)
         }
 
