@@ -47,7 +47,7 @@ import org.nanokvm.video.H264RendererStatus
 import org.nanokvm.video.MediaCodecH264Renderer
 import org.nanokvm.video.NanoKvmVideoFailureReason
 
-/** Owns one foreground console and its optional, independently negotiated microphone. */
+/** Owns one foreground console and its optional one-way audio connections. */
 internal class CometConsoleBackend(context: Context) : ConsoleBackend {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -59,13 +59,21 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
             input?.sendSequence(sequence)
         }
     }) { destination ->
+        audioClient(destination)?.let { CometMicPeer(context.applicationContext, it) }
+    }
+    private val speaker = CometSpeaker(scope, lock) { destination ->
+        audioClient(destination)?.let { CometSpeakerPeer(context.applicationContext, it) }
+    }
+
+    // Called with the console lock held. Never carry an audio request into another session.
+    private fun audioClient(destination: ApprovedCoreDestination): CometClient? {
         val selected = profile
-        val target = client
-        if (!closed && foreground && selected != null && target != null && negotiated &&
+        return if (!closed && foreground && selected != null && negotiated &&
             state.value.connection.isSessionUsable && destination.profileId == selected.id &&
             destination.authority == selected.authority && destination.sessionGeneration == generation
-        ) CometMicPeer(context.applicationContext, target) else null
+        ) client else null
     }
+
     private val desktop = DesktopControls { destination, request, layout ->
         synchronized(lock) {
             val selected = profile
@@ -75,7 +83,7 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
             ) false else input?.sendDesktop(request, layout) == true
         }
     }
-    override val features = ConsoleFeatureBundle(this, microphone = microphone, desktop = desktop)
+    override val features = ConsoleFeatureBundle(this, microphone = microphone, desktop = desktop, speaker = speaker)
 
     private var generation = 0L
     private var foreground = true
@@ -358,6 +366,7 @@ internal class CometConsoleBackend(context: Context) : ConsoleBackend {
     }
 
     private fun retire(forget: Boolean, graceful: Boolean = true) {
+        speaker.stop()
         microphone.stop()
         generation++
         heartbeat?.cancel()

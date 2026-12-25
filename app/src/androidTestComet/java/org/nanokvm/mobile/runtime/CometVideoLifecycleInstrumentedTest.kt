@@ -42,34 +42,40 @@ import org.nanokvm.video.NanoKvmVideoFailureReason
 
 @RunWith(AndroidJUnit4::class)
 class CometVideoLifecycleInstrumentedTest {
-    @Test fun staleDestinationsAndRetiredSessionsCannotStartMicrophone() = runBlocking {
+    @Test fun staleDestinationsAndRetiredSessionsCannotStartAudio() = runBlocking {
         Peer().use { peer ->
             val backend = CometConsoleBackend(InstrumentationRegistry.getInstrumentation().targetContext)
             try {
                 val profile = peer.connect(backend)
                 val target = ApprovedCoreDestination(profile.id, profile.authority, backend.session.value.sessionGeneration)
                 val mic = checkNotNull(backend.features.microphone)
+                val speaker = checkNotNull(backend.features.speaker)
+                fun assertAudioUnavailable(destination: ApprovedCoreDestination) {
+                    mic.start(destination)
+                    speaker.start(destination)
+                    assertEquals(MicrophoneState.Off, mic.state.value)
+                    assertEquals(SpeakerState.Off, speaker.state.value)
+                }
                 for (stale in listOf(
                     target.copy(profileId = "stale"), target.copy(authority = "other.local"),
                     target.copy(sessionGeneration = target.sessionGeneration + 1),
-                )) {
-                    mic.start(stale)
-                    assertEquals(MicrophoneState.Off, mic.state.value)
-                }
+                )) assertAudioUnavailable(stale)
                 mic.start(target)
                 withTimeout(5000) { mic.state.first { it == MicrophoneState.Failure.UsbDisabled } }
                 assertEquals(1, peer.usbReads.get())
                 assertEquals(ConnectionState.Connected, backend.session.value.connection)
+                speaker.start(target)
+                withTimeout(5000) { speaker.state.first { it == SpeakerState.ConnectionFailed } }
+                assertEquals(1, peer.audioRequests.get())
                 backend.setForeground(false)
-                mic.start(target)
-                assertEquals(MicrophoneState.Off, mic.state.value)
+                assertAudioUnavailable(target)
                 backend.setForeground(true)
                 assertTrue(peer.secondMediaOpen.await(6, TimeUnit.SECONDS))
                 peer.advertiseVideo()
                 withTimeout(5000) { backend.session.first { it.connection == ConnectionState.Connected } }
-                mic.start(target)
-                assertEquals(MicrophoneState.Off, mic.state.value)
+                assertAudioUnavailable(target)
                 assertEquals(1, peer.usbReads.get())
+                assertEquals(1, peer.audioRequests.get())
             } finally {
                 backend.closeAndAwait()
             }
@@ -296,6 +302,7 @@ class CometVideoLifecycleInstrumentedTest {
 
     private class Peer : AutoCloseable {
         val usbReads = java.util.concurrent.atomic.AtomicInteger()
+        val audioRequests = java.util.concurrent.atomic.AtomicInteger()
         val control = AtomicReference<WebSocket>()
         val secondMediaOpen = CountDownLatch(1)
         private val media = AtomicReference<WebSocket>()
@@ -311,6 +318,10 @@ class CometVideoLifecycleInstrumentedTest {
                     "/api/streamer/set_params", "/api/auth/check" -> MockResponse()
                     "/api/ws" -> MockResponse().withWebSocketUpgrade(socket(false))
                     "/api/media/ws" -> MockResponse().withWebSocketUpgrade(socket(true))
+                    "/pion/ws" -> {
+                        audioRequests.incrementAndGet()
+                        MockResponse().setResponseCode(503)
+                    }
                     "/api/system/otg_functions" -> {
                         usbReads.incrementAndGet()
                         MockResponse().setBody("""{"ok":true,"result":{"enable_mic":false}}""")

@@ -172,6 +172,7 @@ import org.nanokvm.mobile.runtime.ApprovedPicoClawDestination
 import org.nanokvm.mobile.runtime.ConnectionState
 import org.nanokvm.mobile.runtime.ConsoleMessage
 import org.nanokvm.mobile.runtime.isSessionUsable
+import org.nanokvm.mobile.runtime.SpeakerState
 import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.KeyboardLayout
 import org.nanokvm.mobile.runtime.DesktopRequest
@@ -489,6 +490,9 @@ internal fun ConsoleScreen(
         authority = profile.authority,
         sessionGeneration = session.sessionGeneration,
     )
+    val speaker = features.speaker?.let {
+        speakerAction(it, currentCoreDestination, session.connection.isSessionUsable)
+    }
     val microphone = features.microphone?.let {
         microphoneAction(
             controls = it,
@@ -883,7 +887,7 @@ internal fun ConsoleScreen(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .then(if (microphone?.active == true) Modifier.keepScreenOn() else Modifier)
+            .then(if (microphone?.active == true || speaker?.state?.active == true) Modifier.keepScreenOn() else Modifier)
             .onPreviewKeyEvent { event ->
                 val handled = immersiveEscape.onKeyEvent(
                     event = event.nativeKeyEvent,
@@ -1011,6 +1015,7 @@ internal fun ConsoleScreen(
             quickZoomPercent = quickZoomPercent,
             showPanBarInstructions = showPanBarInstructions,
             microphone = microphone,
+            speaker = speaker,
             desktop = desktop,
             keyboardVisible = typing,
             compactTyping = compactTyping,
@@ -1083,6 +1088,7 @@ internal fun ConsoleScreen(
             ConsoleControlContent(
                 applianceControls = applianceControls,
                 microphone = microphone,
+                speaker = speaker,
                 desktop = desktop,
                 profile = profile,
                 session = session,
@@ -1758,6 +1764,7 @@ private data class ConsoleContentState(
     val quickZoomPercent: Int,
     val showPanBarInstructions: Boolean,
     val microphone: MicrophoneAction?,
+    val speaker: SpeakerAction?,
     val desktop: DesktopTools?,
     val keyboardVisible: Boolean,
     val compactTyping: Boolean,
@@ -2190,6 +2197,7 @@ private fun ConsoleKeyboardContent(state: ConsoleContentState) {
                             showLabels = false,
                             showClipboard = forTools >= 144.dp || state.session.pasteProgress != null,
                             microphoneShortcut = null,
+                            speakerShortcut = state.speaker?.takeIf { forTools >= 192.dp },
                             modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
                         )
                     }
@@ -2265,12 +2273,15 @@ private fun TabletopQuickControls(
 private fun ConsoleShortcutBar(state: ConsoleContentState) {
     BoxWithConstraints(Modifier.widthIn(max = 840.dp).padding(horizontal = 4.dp).testTag("console-shortcuts")) {
         val mic = state.microphone
-        val labels = state.showQuickActionLabels && maxWidth >= 560.dp
+        val labels = state.showQuickActionLabels && maxWidth >= (if (state.speaker == null) 560.dp else 640.dp)
         val split = !labels && maxWidth >= 560.dp
         // Keep 48 dp targets. Clipboard is also in Controls on the narrowest phones.
         val gap = 8.dp
         val usable = maxWidth - gap - 2.dp // Leave room for pixel rounding across the buttons.
-        val tools = if (mic == null) 3 else 4
+        val existingTools = if (mic == null) 3 else 4
+        // Keep clipboard and the three physical-key shortcuts in place on narrow phones.
+        val speaker = state.speaker?.takeIf { usable >= 48.dp * (3 + existingTools + 1) }
+        val tools = existingTools + if (speaker == null) 0 else 1
         val clipboard = usable >= 48.dp * (3 + tools) || state.session.pasteProgress != null
         val toolsWidth = 48.dp * (if (clipboard) tools else tools - 1)
         val keyWidth = ((usable - toolsWidth) / 3).coerceIn(48.dp, 64.dp)
@@ -2282,7 +2293,7 @@ private fun ConsoleShortcutBar(state: ConsoleContentState) {
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             ConsoleShortcutKeys(state.session, state.keyboardContextBoundary, keyWidth)
-            ConsoleQuickActions(state, labels, clipboard, mic)
+            ConsoleQuickActions(state, labels, clipboard, mic, speaker)
         }
     }
 }
@@ -2293,6 +2304,7 @@ private fun ConsoleQuickActions(
     showLabels: Boolean,
     showClipboard: Boolean,
     microphoneShortcut: MicrophoneAction?,
+    speakerShortcut: SpeakerAction?,
     modifier: Modifier = Modifier,
 ) {
     val session = state.session
@@ -2354,6 +2366,22 @@ private fun ConsoleQuickActions(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabel = showLabels)
+            if (speakerShortcut != null) {
+                ConsoleQuickAction(
+                    icon = speakerShortcut.icon,
+                    visibleLabel = stringResource(R.string.speaker_short).takeIf { showLabels },
+                    actionDescription = stringResource(when (speakerShortcut.state) {
+                        SpeakerState.Connecting -> R.string.speaker_cancel
+                        SpeakerState.Waiting, SpeakerState.Playing -> R.string.speaker_stop
+                        else -> R.string.speaker_start
+                    }),
+                    state = speakerShortcut.description.takeIf { speakerShortcut.state.active },
+                    enabled = speakerShortcut.enabled,
+                    selected = speakerShortcut.state.active,
+                    onClick = speakerShortcut.onClick,
+                    tag = "console-speaker-action",
+                )
+            }
             ConsoleQuickAction(
                 icon = Icons.Default.Keyboard,
                 visibleLabel = keyboardLabel.takeIf { showLabels },
@@ -2881,6 +2909,7 @@ private fun ConsoleControlContent(
     onToggleDrag: () -> Unit,
     applianceControls: Boolean,
     microphone: MicrophoneAction?,
+    speaker: SpeakerAction?,
     desktop: DesktopTools?,
     profile: HostProfile,
     session: BackendSession,
@@ -2920,6 +2949,17 @@ private fun ConsoleControlContent(
     ) {
         SideSessionStatus(profile, session, closeFocus, onClose)
         ViewActions(immersiveMode, onFit, onImmersiveMode)
+        if (speaker != null) {
+            Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).testTag("console-host-audio")) {
+                SettingsSwitch(
+                    title = stringResource(R.string.speaker_title),
+                    description = speaker.description,
+                    checked = speaker.state.active,
+                    enabled = speaker.enabled,
+                    onCheckedChange = { speaker.onClick() },
+                )
+            }
+        }
         if (microphone != null) {
             SheetAction(
                 microphone.icon,

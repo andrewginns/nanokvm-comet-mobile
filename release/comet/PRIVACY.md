@@ -10,13 +10,19 @@ Saving a password is optional. Android Keystore protects it with an authenticati
 
 Profiles, pins and encrypted passwords are excluded from Android backup. Removing a profile also removes its protected password. Clearing app data or uninstalling removes the installation’s private records. Comet Mobile and NanoKVM Mobile have distinct Android application IDs.
 
+## Optional host audio
+
+Turn on **Controls → Host audio** to hear the connected computer through Android’s current media output. People near your phone may hear it. The app requests an encrypted, receive-only WebRTC stream from the selected Comet. It exchanges connection addresses with the appliance over the same authenticated origin, uses no external STUN or TURN servers and saves no audio. Listening never requests microphone access or changes USB devices.
+
+Host audio starts off. Stop it with the speaker button or the same switch. The app keeps the display awake while listening. Leaving the app, disconnecting, losing audio focus or receiving Android’s headphone-disconnect warning stops playback. Reconnecting leaves it off. If you also share the microphone, use headphones to keep the computer’s sound out of the microphone.
+
 ## Optional microphone sharing
 
 Tap the mic beside the keyboard shortcut or choose **Controls → Send microphone**. Hold either control to start in minimal mode. Both modes use the same confirmation and permission checks. By default, the app asks you to confirm the destination. It checks the Comet USB microphone setting and requests Android microphone permission only when needed. It leaves the USB layout unchanged. A permission grant alone never starts sharing.
 
 Check **Don’t show again for this Comet** and choose **Start sharing** to skip the app prompt on future taps. The app stores this choice locally for the profile, server address, username and certificate. To restore the prompt, turn on **Controls → Confirm before sharing microphone**. This choice does not grant Android microphone permission or start sharing automatically.
 
-Comet Mobile negotiates an encrypted, send-only WebRTC audio connection using the same approved HTTPS origin as the console. WebRTC exchanges network addresses with the appliance to establish a direct connection. The app configures no external STUN or TURN servers. It saves no audio and requests no sound from the computer. Applications using the computer’s Comet microphone input may record or forward the audio.
+Comet Mobile negotiates a separate encrypted, send-only WebRTC microphone connection using the same approved HTTPS origin as the console. WebRTC exchanges network addresses with the appliance to establish a direct connection. The app configures no external STUN or TURN servers and saves no audio. Applications using the computer’s Comet microphone input may record or forward the audio.
 
 The app keeps the screen awake while the microphone is active. It computes the waveform locally from outgoing microphone levels and keeps these levels in memory only while sharing. Tap the red stop button to end sharing. In minimal mode, tap the small waveform to stop sharing. Back or Escape restores the controls and leaves the mic on. Sharing ends when the app enters the background, the session disconnects or the audio connection fails. Reconnecting leaves the microphone off.
 

@@ -332,7 +332,18 @@ class ConsoleFeatureBundle internal constructor(
     internal val passwordChange: NanoKvmPasswordChangeFeatureOwner? = null,
     internal val microphone: MicrophoneControls? = null,
     internal val desktop: DesktopControls? = null,
+    internal val speaker: SpeakerControls? = null,
 )
+
+internal enum class SpeakerState(val active: Boolean = false) {
+    Off, Connecting(true), Waiting(true), Playing(true), OutputFailed, ConnectionFailed, TimedOut,
+}
+
+internal interface SpeakerControls {
+    val state: StateFlow<SpeakerState>
+    fun start(destination: ApprovedCoreDestination)
+    fun stop()
+}
 
 internal sealed interface MicrophoneState {
     data object Off : MicrophoneState

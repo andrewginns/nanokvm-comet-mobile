@@ -12,7 +12,7 @@ Deliver an unofficial Android console for the original GL.iNet Comet (GL-RM1) on
 | Type and send shortcuts | Native Android keyboard, physical keyboards, modifiers, function/navigation keys, and common chords such as Ctrl+Alt+Delete. Keep preview/edit/confirm for clipboard and Android share-target text, US/UK layout handling, cancellation, and intentional multiline behavior. |
 | Recover from interruption | Show the difference between authentication expiry, HDMI signal loss, and a broken connection. Keep reconnect/cancel and explicit input release within reach. On reconnection, require fresh input from the operator. |
 
-Virtual media and ISO mounting, mouse jiggling, appliance administration and firmware updates, terminals/scripts, PicoClaw, GL cloud pairing, and accessory management are outside this release. Optional host power or Wake-on-LAN can be scoped separately if needed. WebRTC is a later transport candidate if Direct fails an agreed usability case, such as an otherwise usable high-latency VPN. Ship the first release on the console acceptance criteria below.
+Virtual media and ISO mounting, mouse jiggling, appliance administration and firmware updates, terminals/scripts, PicoClaw, GL cloud pairing, and accessory management are outside this release. Optional host power or Wake-on-LAN can be scoped separately if needed. WebRTC video is a later transport candidate if Direct fails an agreed usability case, such as an otherwise usable high-latency VPN. Ship the first release on the console acceptance criteria below.
 
 ## Implementation order
 
@@ -63,6 +63,21 @@ The stock browser sends ASCII web key names and mouse button names as binary eve
 
 The Android integration fixture drives `MainActivity` over loopback HTTPS with a newly generated in-memory certificate. A synthetic 64×64 green H.264 IDR fixture (baseline AVC, I_PCM macroblocks) allows the test to check a decoded TextureView pixel before checking HID input and recovery. Run `:protocol:testDebugUnitTest`, `:video:testDebugUnitTest`, `:app:testDebugUnitTest`, `:app:lintDebug`, and the Android `CometConsoleInstrumentedTest` on an emulator. The physical acceptance table above remains the distribution gate.
 
+## Host audio
+
+The [GL-RM1 console guide](https://docs.gl-inet.com/kvm/en/user_guide/gl-rm1/console_guide/) describes sound on WebRTC transfers. Direct H.264 packets contain video only. In the stock 1.10.3 release1 GL client, the WebRTC (FEC) player opens a separate audio session. Its client-offer flow uses the same streamer selection as Direct (`gl_webrtc=false`). The browser skips audio setup when Direct is selected. Its Speaker switch applies to that browser session.
+
+Comet Mobile keeps the existing video and input sockets and opens its own authenticated `/pion/ws` for the speaker. It sends `{"type":"config","video":false,"speaker":true,"mic":false,"hid":false,"offerer":true}`, offers one receive-only Opus transceiver and checks for a single send-only audio answer. The connection uses direct ICE with no external servers. Android plays the remote track as media. The first incoming packet starts the receiving indicator. If the packet count stops increasing, the app shows **Waiting for audio** until packets resume. A stream of silent audio still counts as incoming packets. The app disables recording on this peer and creates no source or local audio track. Starting the microphone separately keeps both directions independently stoppable. Firmware support for these simultaneous sessions needs a physical check.
+
+Stock [NanoKVM Cube Lite, Full and PCIe](https://github.com/sipeed/NanoKVM#%EF%B8%8F-technical-specifications) have no host audio stream. Their [WebRTC handler](https://github.com/sipeed/NanoKVM/blob/main/server/service/stream/webrtc/signaling.go) implements video and heartbeat. The [Pro handler](https://github.com/sipeed/NanoKVM-Pro/blob/main/server/service/stream/webrtc/signaling.go) negotiates an audio peer using `audio-offer`, `audio-answer` and `audio-candidate` on the stream socket. Pro is a separate device target. Enabling playout on the classic video peer would supply no samples.
+
+### Speaker device test
+
+1. Connect the computer’s HDMI output to Comet and select **GLKVM** as the computer’s sound output. Check a test sound with Speaker enabled in the web console’s WebRTC mode, then close that console. [GL.iNet troubleshooting](https://docs.gl-inet.com/kvm/en/faq/no_audio_from_the_controlled_device/)
+2. With Android microphone permission denied, connect in Comet Mobile. Expect silence until you turn on **Controls → Host audio** or tap the speaker on a wide toolbar. Play the test sound and adjust the phone’s media volume. Check that the microphone indicator stays off. Use the keyboard and pointer during playback.
+3. Turn off Host audio and check for silence. Turn it on again, rotate, open and close the keyboard, then unplug headphones. Check that the warning from Android stops playback. Repeat with Home, reconnect and loss of the control session. Each new session should start silent.
+4. Wearing headphones, start microphone sharing while listening. Speak and check the computer’s input meter. Stop each direction separately and verify the other continues. Repeat on the intended VPN. If there is no sound, report whether the app shows **Waiting for audio**, **Receiving audio** or an error, and whether the stock browser test worked.
+
 ## Microphone device test
 
 The Comet Mobile 0.1.14 device test targets GL-RM1 firmware 1.10.3 release1. The stock web console disables audio in Direct mode. The Android app keeps Direct H.264 on `/api/media/ws` and controls on `/api/ws` while negotiating a separate microphone connection. A physical RM1 test is still needed to confirm that the firmware delivers audio over USB in this combination.
@@ -79,7 +94,7 @@ The Comet Mobile 0.1.14 device test targets GL-RM1 firmware 1.10.3 release1. The
 10. Use a disposable computer with a keyboard event viewer. Confirm that a normal mic tap, cancelled confirmation, denied permission and a failed start send no keys. Hold **Mic** and check for one **Ctrl+Shift+Space** after audio connects, with the keys released in reverse order. Rotate and confirm no repeat. Leave with **Back**, hardware **Esc** and the waveform in separate runs. Expect two complete **Esc** taps about 180 ms apart, including when the local exit key is Esc.
 11. Change **Controls → Minimal mode shortcuts** to `Alt+F9, Ctrl+K` on entry and clear the exit. Verify that editing sends no keys, reconnect to the same profile, then check both transitions. Restore defaults and save. Confirm that backgrounding, a lost connection or a cancelled attempt cannot send keys into a later session.
 
-The phone opens `/pion/ws` on the same authenticated origin, negotiates one send-only Opus track and exchanges ICE candidates. There is no speaker, video or HID stream on this peer. A microphone failure ends only the audio attempt. For comparison if the host meter stays flat, close the app session and try the stock web console's WebRTC mode with only the microphone enabled.
+The phone opens `/pion/ws` on the same authenticated origin, negotiates one send-only Opus track and exchanges ICE candidates. There is no speaker, video or HID stream on this peer. A microphone failure ends only the microphone attempt. For comparison if the host meter stays flat, close the app session and try the stock web console's WebRTC mode with only the microphone enabled.
 
 ## Android verification evidence
 

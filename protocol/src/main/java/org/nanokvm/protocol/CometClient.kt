@@ -93,7 +93,7 @@ class CometClient(
     }
 
     /** Signalling uses the existing certificate and session cookie. Audio itself uses DTLS-SRTP. */
-    fun openMicrophoneSocket(listener: WebSocketListener): WebSocket =
+    fun openAudioSocket(listener: WebSocketListener): WebSocket =
         transport.newWebSocket(request("pion/ws").build(), listener)
 
     fun checkSession() = execute(request("api/auth/check").build())

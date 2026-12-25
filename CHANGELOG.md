@@ -9,6 +9,11 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### Comet Mobile 0.1.18 (21)
+
+- Turn on **Controls → Host audio** to hear the computer’s HDMI output on Android. Select **GLKVM** as the computer’s sound output. Wider toolbars also have a speaker button.
+- Listening works independently of microphone sharing. It uses a separate receive-only WebRTC connection alongside Direct H.264 and requires no microphone permission. Playback stops when you leave the app or disconnect. It stays off on reconnect.
+
 ### NanoKVM Mobile 0.3.32 (42) and Comet Mobile 0.1.17 (20)
 
 - Pinch in from opposite edges and lift, or hold the existing keyboard button, to open [Quick Open](docs/QUICK_OPEN.md). Search for actions or apps locally, send a search to the connected computer, or insert text.

@@ -9,8 +9,21 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /** GL-RM1 1.10.3 uses Base64 JSON descriptions and plain JSON trickle candidates on /pion/ws. */
-internal object CometMicSignalling {
-    const val CONFIG = """{"type":"config","video":false,"speaker":false,"mic":true,"hid":false,"offerer":true}"""
+internal enum class CometAudioRole(val answerDirection: String) {
+    Microphone("a=recvonly"),
+    Speaker("a=sendonly");
+
+    val config: String get() = buildJsonObject {
+        put("type", "config")
+        put("video", false)
+        put("speaker", this@CometAudioRole == Speaker)
+        put("mic", this@CometAudioRole == Microphone)
+        put("hid", false)
+        put("offerer", true)
+    }.toString()
+}
+
+internal object CometAudioSignalling {
     const val COMPLETE = """{"type":"client-ice-complete"}"""
     const val MAX_MESSAGE = 64 * 1024
 
@@ -37,7 +50,7 @@ internal object CometMicSignalling {
         put("sdpMLineIndex", index)
     }.toString()
 
-    fun parse(text: String): Message {
+    fun parse(text: String, role: CometAudioRole): Message {
         require(text.length <= MAX_MESSAGE)
         val message = Json.parseToJsonElement(text) as? JsonObject ?: error("Invalid signal")
         return when (message.string("type")) {
@@ -47,10 +60,16 @@ internal object CometMicSignalling {
                 val description = Json.parseToJsonElement(body) as? JsonObject ?: error("Invalid answer")
                 require(description.string("type") == "answer")
                 val sdp = requireNotNull(description.string("sdp"))
-                // The peer must accept our single audio sender. No second media or data channel.
+                // Exactly one accepted audio section. A session-level direction alone cannot
+                // authorize a different direction in the media section.
                 val media = sdp.lineSequence().single { it.startsWith("m=") }
-                require(media.startsWith("m=audio ") && !media.startsWith("m=audio 0 "))
-                require(sdp.lineSequence().any { it == "a=recvonly" })
+                require(media.startsWith("m=audio "))
+                val port = media.substringAfter("m=audio ").substringBefore(' ').toIntOrNull()
+                require(port != null && port in 1..65535)
+                val direction = sdp.lineSequence().dropWhile { it != media }.single {
+                    it == "a=sendonly" || it == "a=recvonly" || it == "a=inactive" || it == "a=sendrecv"
+                }
+                require(direction == role.answerDirection)
                 Answer(sdp)
             }
             "candidate" -> {

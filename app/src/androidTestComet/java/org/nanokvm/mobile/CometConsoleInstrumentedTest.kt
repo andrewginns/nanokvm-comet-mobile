@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -39,6 +40,7 @@ import okhttp3.tls.HeldCertificate
 import okhttp3.tls.HandshakeCertificates
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -72,6 +74,8 @@ class CometConsoleInstrumentedTest {
         val unexpected = CopyOnWriteArrayList<String>()
         val startedStreams = AtomicInteger()
         val usbReads = AtomicInteger()
+        val speakerRequests = AtomicInteger()
+        val speakerFrames = CopyOnWriteArrayList<String>()
         val holdNextMouseOutput = AtomicBoolean()
         val mouseOutputStarted = CountDownLatch(1)
         val finishMouseOutput = CountDownLatch(1)
@@ -132,6 +136,16 @@ class CometConsoleInstrumentedTest {
                     return when (request.path) {
                         "/api/ws" -> MockResponse().withWebSocketUpgrade(peer(false))
                         "/api/media/ws" -> MockResponse().withWebSocketUpgrade(peer(true))
+                        "/pion/ws" -> {
+                            speakerRequests.incrementAndGet()
+                            MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                                override fun onMessage(webSocket: WebSocket, text: String) {
+                                    // Inspect the actual native offer, then refuse audio. Keep Direct live.
+                                    if (speakerFrames.size < 2) speakerFrames.add(text)
+                                    if (speakerFrames.size == 2) webSocket.close(1000, null)
+                                }
+                            })
+                        }
                         "/api/system/otg_functions" -> {
                             if (request.method != "GET") unexpected.add("Unexpected USB write")
                             usbReads.incrementAndGet()
@@ -185,6 +199,19 @@ class CometConsoleInstrumentedTest {
                 ui.onNodeWithTag("console-degraded-status").assertDoesNotExist()
                 ui.onNodeWithTag("microphone-stop").assertDoesNotExist()
                 exerciseQuickOpen(frames, control.get(), loseHdmiOnSearch)
+                assertEquals(0, speakerRequests.get())
+                ui.onNodeWithTag("console-controls-action").performClick()
+                val speaker = ui.onNodeWithText("Host audio")
+                speaker.performScrollTo().assertIsOff().performClick()
+                waitText("Host audio off")
+                ui.onNodeWithText("OK").performClick()
+                speaker.assertIsOff()
+                assertEquals(1, speakerRequests.get())
+                assertReceiveOnlyOffer(speakerFrames)
+                assertEquals(0, usbReads.get())
+                assertEquals(1, startedStreams.get())
+                ui.onNodeWithContentDescription("Close controls").performClick()
+                waitForGreenPicture()
                 val mic = ui.onNodeWithTag("microphone-quick-action").assertIsDisplayed()
                 val actions = ui.onNodeWithTag("console-quick-actions").fetchSemanticsNode().boundsInRoot
                 assertTrue(actions.contains(mic.fetchSemanticsNode().boundsInRoot.center))
@@ -293,6 +320,23 @@ class CometConsoleInstrumentedTest {
                 }
             }
         }
+    }
+
+    private fun assertReceiveOnlyOffer(frames: List<String>) {
+        assertEquals(2, frames.size)
+        val config = JSONObject(frames[0])
+        assertEquals("config", config.getString("type"))
+        assertTrue(config.getBoolean("speaker") && config.getBoolean("offerer"))
+        for (key in listOf("mic", "video", "hid")) assertFalse(config.getBoolean(key))
+        val offer = JSONObject(frames[1])
+        assertEquals("offer", offer.getString("type"))
+        val description = JSONObject(Base64.getDecoder().decode(offer.getString("sdp")).decodeToString())
+        assertEquals("offer", description.getString("type"))
+        val sdp = description.getString("sdp").lines()
+        assertTrue(sdp.single { it.startsWith("m=") }.startsWith("m=audio "))
+        assertTrue("a=recvonly" in sdp)
+        assertTrue(sdp.none { it == "a=sendonly" || it == "a=sendrecv" || it.startsWith("a=msid:") })
+        assertTrue(sdp.any { it.startsWith("a=rtpmap:") && it.contains(" opus/48000", ignoreCase = true) })
     }
 
     private fun exerciseQuickOpen(

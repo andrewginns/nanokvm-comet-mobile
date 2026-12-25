@@ -53,7 +53,7 @@ class CometClientTest {
 
     @Test fun microphoneUsesReadOnlyUsbCheckAndTheSamePinnedSessionForSignalling() = fixture { server, endpoint ->
         CometClient(endpoint, CertificateFingerprint.from(leaf.certificate)).use { client ->
-            assertThrows(IOException::class.java) { client.openMicrophoneSocket(object : WebSocketListener() {}) }
+            assertThrows(IOException::class.java) { client.openAudioSocket(object : WebSocketListener() {}) }
             server.enqueue(MockResponse().addHeader("Set-Cookie", "auth_token=fixture; Path=/; Secure"))
             client.login("admin", charArrayOf('x'), charArrayOf())
             server.takeRequest()
@@ -64,7 +64,7 @@ class CometClientTest {
                     webSocket.close(code, null)
                 }
             }))
-            val socket = client.openMicrophoneSocket(object : WebSocketListener() {})
+            val socket = client.openAudioSocket(object : WebSocketListener() {})
             for (path in listOf("/api/system/otg_functions", "/pion/ws")) {
                 val request = server.takeRequest(3, TimeUnit.SECONDS)!!
                 assertEquals(path, request.path)

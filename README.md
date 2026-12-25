@@ -17,7 +17,7 @@ See the remote display in landscape or portrait, zoom and pan, tap directly or s
 | --- | --- | --- |
 | Video | Auto tries Direct H.264 and can fall back to MJPEG. Optional WebRTC requires hardware decoding and may contact appliance-supplied ICE servers. | Direct H.264 over the connection to your GL-RM1. |
 | Sign-in | NanoKVM username and password. | Comet username and password, plus a fresh six-digit verification code when enabled. |
-| Device controls | Supported appliances expose guarded power and reset, virtual media, Wake-on-LAN, network and update controls. Terminal, scripts, shortcuts, autostart and PicoClaw depend on the appliance. | Direct H.264 video, keyboard, pointer, clipboard typing, optional microphone sharing and reconnect. GL cloud pairing, virtual media and appliance administration are outside this release's scope. |
+| Device controls | Supported appliances expose guarded power and reset, virtual media, Wake-on-LAN, network and update controls. Terminal, scripts, shortcuts, autostart and PicoClaw depend on the appliance. | Direct H.264 video, keyboard, pointer, clipboard typing, optional host audio (0.1.18), microphone sharing and reconnect. GL cloud pairing, virtual media and appliance administration are outside this release's scope. |
 
 In Direct mode, each tap goes straight to its own position. Start drags inside the picture. When typing in landscape, use **Extra keys** for Ctrl, Alt and the arrow keys. Open **Controls** for **Fit view**, full screen and session details.
 
@@ -60,6 +60,14 @@ In either app, pinch in from opposite edges of the main touch area and lift, or 
 - **Customise gestures.** Open Quick Open settings to change any of the eight directions, choose a launcher or turn off desktop gestures. Windows Search is the default. PowerToys Command Palette, PowerToys Run and macOS Spotlight are also available.
 
 See the [gesture map and shortcut guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.32/docs/QUICK_OPEN.md) for three-finger gestures and platform requirements.
+
+### Listen to the computer through Comet
+
+In Comet Mobile 0.1.18, open **Controls → Host audio**. On wider screens you can also tap the speaker on the floating toolbar. Select **GLKVM** as the computer’s sound output and play a test sound. Use your phone’s media volume. If the app is waiting for audio, check the [HDMI output and Speaker setting](https://docs.gl-inet.com/kvm/en/faq/no_audio_from_the_controlled_device/). The web console and app each start their own audio session.
+
+Listening uses a receive-only WebRTC connection alongside Direct video. It works without microphone permission. Tap the speaker again or turn off **Host audio** to stop. Leaving the app or disconnecting also stops playback. Use headphones if you share your mic at the same time.
+
+The [stock NanoKVM Cube (Lite and Full) and PCIe](https://github.com/sipeed/NanoKVM#%EF%B8%8F-technical-specifications) provide no audio stream. The Pro uses a different protocol outside NanoKVM Mobile’s current device support.
 
 ### Share your microphone with Comet
 
