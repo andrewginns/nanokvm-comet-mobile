@@ -11,7 +11,8 @@ param(
     [string]$BuildToolsPath,
 
     [string]$BuildLogPath,
-    [string]$OutputPath
+    [string]$OutputPath,
+    [switch]$FastLocal
 )
 
 Set-StrictMode -Version Latest
@@ -338,15 +339,25 @@ trap {
     throw $failure
 }
 
-$strictBuildArguments = @(
-    "--no-problems-report",
-    "--no-daemon",
-    "--no-parallel",
-    "--max-workers=1",
-    "--no-configuration-cache",
-    "--refresh-dependencies",
+$gradleArguments = @(
+    "--no-problems-report", "--no-configuration-cache",
+    "--dependency-verification=strict", "--console=plain"
+)
+if ($FastLocal) {
+    # Only for a trusted workstation with the pinned dependencies already available.
+    $gradleArguments += @(
+        "--offline", "--daemon", "--parallel", "--max-workers=6",
+        "-Dorg.gradle.jvmargs=-Xmx6144m", "--build-cache",
+        "--init-script", "gradle/release-cache.init.gradle.kts"
+    )
+} else {
+    $gradleArguments += @(
+        "--no-daemon", "--no-parallel", "--max-workers=1",
+        "--no-build-cache", "--refresh-dependencies"
+    )
+}
+$strictBuildArguments = $gradleArguments + @(
     "-Pkotlin.compiler.execution.strategy=in-process",
-    "--dependency-verification=strict",
     "clean",
     "-PreleaseTarget=$Target",
     ":protocol:testDebugUnitTest", ":video:testDebugUnitTest", ":app:test${flavor}DebugUnitTest",
@@ -401,15 +412,8 @@ if ($strictBuildExitCode -ne 0) {
 Move-Item -LiteralPath $inProgressBuildLog -Destination $absoluteBuildLog
 $publishedEvidencePaths.Add($absoluteBuildLog)
 
-$dependencyGraphArguments = @(
+$dependencyGraphArguments = $gradleArguments + @(
     "-PreleaseTarget=$Target",
-    "--no-problems-report",
-    "--no-daemon",
-    "--no-parallel",
-    "--no-configuration-cache",
-    "--refresh-dependencies",
-    "--dependency-verification=strict",
-    "--console=plain",
     ":app:dependencies",
     "--configuration",
     "${releaseVariant}RuntimeClasspath"
@@ -516,9 +520,11 @@ $testFiles = @()
 foreach ($module in @("app", "protocol", "video")) {
     $testTask = if ($module -eq "app") { "test${flavor}DebugUnitTest" } else { "testDebugUnitTest" }
     $testResultDirectory = Join-Path $repository "$module\build\test-results\$testTask"
-    if (Test-Path -LiteralPath $testResultDirectory -PathType Container) {
-        $testFiles += Get-ChildItem -LiteralPath $testResultDirectory -File -Filter "TEST-*.xml"
+    $moduleResults = @(Get-ChildItem -LiteralPath $testResultDirectory -File -Filter "TEST-*.xml")
+    if ($moduleResults.Count -eq 0) {
+        throw "Missing JVM test results for ${module}:$testTask."
     }
+    $testFiles += $moduleResults
 }
 $testTotals = [ordered]@{ suites = $testFiles.Count; tests = 0; failures = 0; errors = 0; skipped = 0 }
 foreach ($testFile in $testFiles) {
