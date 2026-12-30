@@ -1,6 +1,7 @@
 package org.nanokvm.mobile
 
 import android.view.Surface
+import android.view.ViewConfiguration
 import androidx.activity.ComponentActivity
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +48,106 @@ class RemoteViewportAccessibilityInstrumentedTest {
 
     private val input = RecordingRemoteInputSink()
     private val videoSurface = NoOpVideoSurfaceSink()
+
+    @Test
+    fun longPressDragRepeatsPausesReversesAndStopsOnRelease() = withScrollPad {
+        val pad = composeRule.onNodeWithTag("remote-scroll-pad")
+        pad.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout() + 100L)
+        pad.performTouchInput { moveBy(Offset(0f, -1f)) }
+        composeRule.mainClock.advanceTimeBy(300)
+        assertTrue(input.verticalScrollSteps.isEmpty())
+
+        pad.performTouchInput { moveTo(Offset(centerX, height * 0.15f)) }
+        composeRule.mainClock.advanceTimeBy(500)
+        val upward = input.verticalScrollSteps.toList()
+        assertTrue("Expected repeated up steps, got $upward", upward.size >= 3 && upward.all { it == 1 })
+
+        pad.performTouchInput { moveTo(center) }
+        composeRule.mainClock.advanceTimeBy(500)
+        assertEquals(upward, input.verticalScrollSteps)
+
+        pad.performTouchInput { moveTo(Offset(centerX, height * 0.85f)) }
+        composeRule.mainClock.advanceTimeBy(500)
+        val downward = input.verticalScrollSteps.drop(upward.size)
+        assertTrue("Expected repeated down steps, got $downward", downward.size >= 3 && downward.all { it == -1 })
+        pad.performTouchInput { up() }
+        composeRule.mainClock.advanceTimeBy(500)
+        assertEquals(upward + downward, input.verticalScrollSteps)
+        assertTrue(input.horizontalScrollSteps.isEmpty())
+    }
+
+    @Test
+    fun cancellingHeldScrollStopsRepeatsAndNextSwipeDoesNotRepeat() = withScrollPad {
+        val pad = composeRule.onNodeWithTag("remote-scroll-pad")
+        pad.performTouchInput {
+            down(center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout() + 100L)
+            moveTo(Offset(centerX, height * 0.85f))
+        }
+        composeRule.mainClock.advanceTimeBy(500)
+        val held = input.verticalScrollSteps.toList()
+        assertTrue(held.size >= 3 && held.all { it == -1 })
+        pad.performTouchInput { cancel() }
+        composeRule.mainClock.advanceTimeBy(500)
+        assertEquals(held, input.verticalScrollSteps)
+
+        pad.performTouchInput {
+            down(Offset(centerX, height * 0.9f))
+            moveTo(Offset(centerX, height * 0.1f))
+        }
+        val swiped = input.verticalScrollSteps.toList()
+        assertTrue(swiped.drop(held.size).sum() > 0)
+        composeRule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout() + 500L)
+        pad.performTouchInput { up() }
+        assertEquals(swiped, input.verticalScrollSteps)
+    }
+
+    @Test
+    fun secondFingerStopsHeldScrollWithoutTransferringIt() = withScrollPad {
+        val pad = composeRule.onNodeWithTag("remote-scroll-pad")
+        pad.performTouchInput {
+            down(0, center)
+            advanceEventTime(ViewConfiguration.getLongPressTimeout() + 100L)
+            moveTo(0, Offset(centerX, height * 0.15f))
+        }
+        composeRule.mainClock.advanceTimeBy(400)
+        val steps = input.verticalScrollSteps.toList()
+        assertTrue(steps.size > 1)
+        pad.performTouchInput { down(1, Offset(centerX, height * 0.85f)) }
+        composeRule.mainClock.advanceTimeBy(400)
+        assertEquals(steps, input.verticalScrollSteps)
+        pad.performTouchInput { up(0) }
+        composeRule.mainClock.advanceTimeBy(400)
+        pad.performTouchInput { up(1) }
+        assertEquals(steps, input.verticalScrollSteps)
+    }
+
+    @Test
+    fun horizontalDragAfterLongPressStillScrollsByDistanceOnly() = withScrollPad {
+        val pad = composeRule.onNodeWithTag("remote-scroll-pad")
+        pad.performTouchInput {
+            down(Offset(width * 0.9f, centerY))
+            advanceEventTime(ViewConfiguration.getLongPressTimeout() + 100L)
+            moveTo(Offset(width * 0.1f, centerY))
+        }
+        val steps = input.horizontalScrollSteps.toList()
+        assertTrue(steps.sum() > 0)
+        composeRule.mainClock.advanceTimeBy(500)
+        pad.performTouchInput { up() }
+        assertEquals(steps, input.horizontalScrollSteps)
+        assertTrue(input.verticalScrollSteps.isEmpty())
+    }
+
+    private fun withScrollPad(block: () -> Unit) {
+        renderViewport()
+        composeRule.mainClock.autoAdvance = false
+        try {
+            block()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
 
     @Test
     fun customActionsProvideAlternativesForPointerClicksRemoteScrollAndPadMovement() {
