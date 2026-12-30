@@ -122,6 +122,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -413,6 +414,7 @@ internal fun ConsoleScreen(
     fun liveSensitiveGeneration(): Long =
         readSensitiveWorkGeneration?.invoke() ?: currentSensitiveWorkGeneration
     val context = LocalContext.current
+    val resources = LocalResources.current
     val offlineDocumentLauncher = key(profile.id, profile.authority) {
         rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             val intent = drafts.takeOfflinePickerIntent() ?: return@rememberLauncherForActivityResult
@@ -827,7 +829,7 @@ internal fun ConsoleScreen(
                     if (controls.send(currentCoreDestination, request, keyboardLayout)) {
                         quickOpen = false
                         HostClipboard.entries.firstOrNull { it.request == request }?.let {
-                            val message = context.getString(R.string.host_shortcut_sent, it.request.sequence.label)
+                            val message = resources.getString(R.string.host_shortcut_sent, it.request.sequence.label)
                             android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
                         }
                         if (request is DesktopRequest.Search && !minimal) keyboardVisible = true
