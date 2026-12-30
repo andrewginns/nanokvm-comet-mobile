@@ -22,6 +22,10 @@
 
 ## Choose checks by change
 
+For an immediate APK request, let the evidence build cover the JVM cases it
+already runs. Run a class separately when reproducing a bug or iterating on
+a fix. The first check below is for development feedback.
+
 | Change | First check |
 | --- | --- |
 | Documentation | Review links, commands and consistency. Skip Android builds. |
@@ -72,8 +76,9 @@ directly. Keep independent reproducibility checks uncached.
   share package IDs. Never clear user data.
 - Check boot completion, unlock, foreground focus, System UI dialogs and,
   for keyboard tests, the active IME and `show_ime_with_hard_keyboard`.
-  On this host, run heavy builds sequentially and keep timing-sensitive UI
-  tests away from compilation and R8.
+- Run one release build at a time. Start an emulator only when needed and
+  keep UI tests away from compilation and R8. If the host is overloaded,
+  pause only an idle emulator you started for this task.
 - On timeout, capture focus, relevant logcat and the failed test. Fix any
   confirmed environment issue and retry only that case once at normal settings.
   Restore temporary settings. Investigate repeat failures. Report blocked
