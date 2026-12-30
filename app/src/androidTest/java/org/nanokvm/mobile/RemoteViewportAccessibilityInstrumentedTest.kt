@@ -147,6 +147,7 @@ class RemoteViewportAccessibilityInstrumentedTest {
         pad.performTouchInput { down(center) }
         composeRule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout() + 300L)
         stick.assertExists()
+        assertEquals(pad.fetchSemanticsNode().boundsInRoot, stick.fetchSemanticsNode().boundsInRoot)
         assertTrue(input.verticalScrollSteps.isEmpty())
 
         fun stepsWhileStill(): Int {

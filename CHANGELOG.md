@@ -11,8 +11,8 @@ releases record the exact tag, APK and build that shipped.
 
 ### NanoKVM Mobile 0.3.35 (45) and Comet Mobile 0.1.21 (24)
 
-- Hold the floating scroll pad to bring up a joystick. Pull up or down and keep your finger still to scroll continuously. Pull farther to speed up, ease back to slow down, return to the center to pause, or cross it to reverse. Lift to stop.
-- The joystick appears beside your finger so you can see its position and direction. Short swipes and horizontal scrolling still work as before.
+- Hold the floating scroll pad to turn it into a joystick. Pull up or down and keep your finger still to scroll continuously. Pull farther to speed up, ease back to slow down, return to the center to pause, or cross it to reverse. Lift to stop.
+- The knob tracks the pull inside the same button, and the rim pulses in the direction you are scrolling. Short swipes and horizontal scrolling still work as before.
 
 ### NanoKVM Mobile 0.3.34 (44) and Comet Mobile 0.1.20 (23)
 
