@@ -15,7 +15,7 @@
     <string name="console_message_clipboard_session_changed">The Comet session changed before clipboard typing could start.</string>
     <string name="console_message_authentication_expired">The Comet login expired. Reconnect and authenticate again.</string>
     <string name="console_message_mjpeg_detection_not_acknowledged">Comet did not acknowledge the MJPEG frame-detection request. The request was not retried.</string>
-    <string name="console_scroll_settings_description">Choose how far scrolling gestures move per remote wheel step. This applies to the four-way scroll pad and two-finger preview scrolling. Left and right use Shift+wheel compatibility because Comet provides one wheel axis.</string>
+    <string name="console_scroll_settings_description">Adjust scrolling speed for the four-way pad and two-finger preview gestures.\n\nHold the pad until it turns into a joystick. Pull up or down and hold still to keep scrolling. Pull farther to go faster, return to the center to pause, or lift to stop.</string>
     <string name="console_clipboard_hid_explanation">Comet types into the focused field. You can stop typing at any time.</string>
     <string name="console_clipboard_unavailable">Android could not read the clipboard. Keep Comet in the foreground and try again.</string>
     <string name="console_clipboard_too_long">Clipboard text exceeds Comet’s %1$d-byte retained paste limit and was not retained.</string>
