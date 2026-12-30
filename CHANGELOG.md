@@ -9,7 +9,7 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
-### NanoKVM Mobile 0.3.34 (44)
+### NanoKVM Mobile 0.3.34 (44) and Comet Mobile 0.1.20 (23)
 
 - Long-press the floating scroll pad, then drag up or down to scroll continuously at the selected sensitivity. Move back to the starting point to pause, cross it to reverse, or lift to stop.
 
