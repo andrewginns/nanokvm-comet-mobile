@@ -9,9 +9,12 @@
     <string name="common_remove">Remove</string>
 
     <!-- Typed app notices -->
+    <string name="notice_console_default_save_failed">The console default could not be saved.</string>
     <string name="notice_scroll_sensitivity_save_failed">Scroll sensitivity could not be saved.</string>
     <string name="notice_theme_preference_save_failed">Theme preference could not be saved.</string>
     <string name="notice_device_colour_preference_save_failed">Device colour preference could not be saved.</string>
+    <string name="notice_reconnect_preference_save_failed">Could not save the reconnect setting.</string>
+    <string name="notice_last_connection_save_failed">Could not remember this connection for the next launch.</string>
     <string name="notice_mjpeg_detection_preference_save_failed">MJPEG frame-detection preference could not be saved on this device.</string>
     <string name="notice_profile_save_failed">The connection was not saved; local storage remains recoverable.</string>
     <string name="notice_certificate_decision_update_failed">The saved certificate decision was not changed; local storage remains recoverable.</string>
@@ -51,18 +54,24 @@
 
     <string name="profiles_connections_section">Connections</string>
     <string name="profiles_about_content_description">About and open-source licence</string>
-    <string name="appearance_content_description">Appearance</string>
-    <string name="appearance_title">Appearance</string>
+    <string name="app_settings">Settings</string>
+    <string name="reconnect_on_launch">Reconnect on launch</string>
+    <string name="reconnect_on_launch_description">Automatically connect to the last device you signed in to.</string>
     <string name="appearance_theme_section">Theme</string>
     <string name="appearance_theme_system">Follow system</string>
     <string name="appearance_theme_light">Light</string>
     <string name="appearance_theme_dark">Dark</string>
     <string name="appearance_dynamic_color_title">Use device colours</string>
     <string name="appearance_dynamic_color_description">Use colours based on your Android wallpaper. The remote console remains neutral.</string>
+    <string name="profiles_detail_empty">Edit a saved connection or add a new one.</string>
     <string name="profiles_add_content_description">Add a NanoKVM profile</string>
     <string name="profiles_loading">Loading saved connections…</string>
     <string name="profiles_empty_title">No saved connections</string>
     <string name="profiles_empty_message">Add a NanoKVM connection to start controlling a trusted device.</string>
+    <string name="profiles_add_short">Add</string>
+    <string name="profile_connect_description">Connect to %1$s</string>
+    <string name="profile_unlock_description">Unlock %1$s</string>
+    <string name="profile_upgrade_description">Upgrade %1$s to HTTPS</string>
     <string name="profiles_add_action">Add connection</string>
     <string name="profiles_security_note">Passwords are session-only unless you explicitly protect one with Android device authentication. Certificate fingerprints can be pinned per profile after review.</string>
 
@@ -115,6 +124,13 @@
     <string name="profile_host_label">Host or IP address</string>
     <string name="profile_host_placeholder">Device hostname or IP address</string>
     <string name="profile_port_label">Port</string>
+    <string name="profile_name_error">Enter a connection name.</string>
+    <string name="profile_username_error">Enter a username.</string>
+    <string name="profile_host_error">Enter a hostname, IPv4 address or bracketed IPv6 address. Leave out the scheme, port and path.</string>
+    <string name="profile_host_suggestion">Use %1$s as the host and %2$s as the port.</string>
+    <string name="profile_use_address">Fill host and port</string>
+    <string name="profile_save_short">Save</string>
+    <string name="password_reenter_after_restore">For privacy, enter your password again after the screen reloads.</string>
     <string name="profile_port_error">Enter a port from 1 to 65535</string>
     <string name="profile_username_label">Username</string>
     <string name="profile_saved_password_title">Saved password</string>
@@ -142,7 +158,7 @@
     <string name="certificate_reason_matches_saved">Matches the saved certificate.</string>
     <string name="certificate_reason_private_not_trusted">Android does not trust this private certificate.</string>
     <string name="certificate_reason_differs_from_saved">The presented certificate differs from the saved certificate.</string>
-    <string name="certificate_review_explanation">Confirm that this fingerprint belongs to %1$s. Trusting it pins this exact certificate; a future change will require another review.</string>
+    <string name="certificate_review_explanation">Compare this fingerprint with a trusted copy for %1$s before connecting. If you remember it, any change will require another review.</string>
     <string name="certificate_metadata_truncated_warning">Some certificate identity details were shortened or neutralized for safe display. Verify the full SHA-256 fingerprint before trusting this certificate.</string>
     <string name="certificate_fingerprint_label">SHA-256 fingerprint</string>
     <string name="certificate_fingerprint_clip_label">NanoKVM certificate fingerprint</string>
@@ -169,4 +185,13 @@
     <string name="console_keyboard_recovery_title">Review text that may not have been sent</string>
     <string name="console_keyboard_recovery_copy">Copy text</string>
     <string name="console_keyboard_recovery_discard">Discard</string>
+    <string name="comet_name_mismatch">The certificate does not name this address. Verify its SHA-256 fingerprint through a trusted channel before pinning it to this profile.</string>
+    <string name="comet_rate_limited">Too many sign-in attempts. Wait before trying again.</string>
+    <string name="comet_login_rejected">The device rejected the sign-in credentials.</string>
+    <string name="comet_no_hdmi">No HDMI signal. Check the source and cable.</string>
+    <string name="comet_totp">Six-digit verification code</string>
+    <string name="comet_use_totp">Ask for a verification code at sign-in</string>
+    <string name="comet_release_input">Release keys and mouse buttons</string>
+    <string name="comet_start_drag">Hold left button for drag</string>
+    <string name="comet_end_drag">Release left button</string>
 </resources>

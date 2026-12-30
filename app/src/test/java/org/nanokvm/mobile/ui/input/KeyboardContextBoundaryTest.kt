@@ -12,6 +12,27 @@ import org.nanokvm.mobile.runtime.RemoteTextEditContext
 
 class KeyboardContextBoundaryTest {
     @Test
+    fun `toolbar keys use only the current editor and never replay across disposal`() {
+        val boundary = KeyboardContextBoundary()
+        val calls = mutableListOf<RemoteKey>()
+        boundary.sendToolbarKey(RemoteKey.Enter)
+        val clear = { Unit }
+        fun target(send: (RemoteKey) -> Unit) = object : ToolbarKeyTarget {
+            override val editContext = RemoteTextEditContext()
+            override fun sendToolbarKey(key: RemoteKey, shifted: Boolean) = send(key)
+            override fun repeatBackspace(token: RemoteTextEditContext) = send(RemoteKey.Backspace)
+        }
+        val disposeOld = boundary.register(target { error("Retired editor received a key") }, clear)
+        val disposeCurrent = boundary.register(target { calls.add(it) }, clear)
+        disposeOld()
+        boundary.sendToolbarKey(RemoteKey.Backspace)
+        boundary.sendToolbarKey(RemoteKey.Enter)
+        disposeCurrent()
+        boundary.sendToolbarKey(RemoteKey.Enter)
+        assertEquals(listOf(RemoteKey.Backspace, RemoteKey.Enter), calls)
+    }
+
+    @Test
     fun `pointer target changes invalidate queued text before dispatch`() {
         val boundary = KeyboardContextBoundary()
         var context = RemoteTextEditContext()
@@ -21,6 +42,8 @@ class KeyboardContextBoundaryTest {
         }
         val input = ContextInvalidatingInputSink(recorder, boundary)
         val actions: List<() -> Unit> = listOf(
+            { input.clickAbsolute(50, 70, MouseButton.Right) },
+            { input.pressAbsolute(70, 50, MouseButton.Left) },
             { input.mouseButton(MouseButton.Left, true) },
             { input.moveAbsolute(100, 200, setOf(MouseButton.Left)) },
             { input.moveRelative(3, 4, setOf(MouseButton.Left)) },
@@ -36,6 +59,11 @@ class KeyboardContextBoundaryTest {
 
         assertEquals(
             listOf(
+                "absolute:50:70:[]",
+                "button:Right:true",
+                "button:Right:false",
+                "absolute:70:50:[]",
+                "button:Left:true",
                 "button:Left:true",
                 "absolute:100:200:[Left]",
                 "relative:3:4:[Left]",

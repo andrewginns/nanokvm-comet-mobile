@@ -1,6 +1,9 @@
 package org.nanokvm.mobile.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,7 +79,10 @@ internal fun PasswordChangeDialog(
         },
         title = { Text(stringResource(R.string.password_change_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
                     stringResource(R.string.password_change_destination, destinationLabel),
                     style = MaterialTheme.typography.bodyMedium,
@@ -104,6 +111,9 @@ internal fun PasswordChangeDialog(
                     label = { Text(stringResource(R.string.password_change_new_password)) },
                     singleLine = true,
                     isError = password.isNotEmpty() && !passwordValid,
+                    supportingText = if (password.isNotEmpty() && !passwordValid) {
+                        { Text(stringResource(R.string.password_change_invalid_password)) }
+                    } else null,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
                         autoCorrectEnabled = false,
@@ -132,14 +142,21 @@ internal fun PasswordChangeDialog(
                     modifier = Modifier.fillMaxWidth().testTag("password-change-confirmation"),
                 )
                 Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .toggleable(
+                            value = saveProtectedCredential,
+                            enabled = protectedCredentialAvailable,
+                            role = Role.Checkbox,
+                            onValueChange = { saveProtectedCredential = it },
+                        )
+                        .testTag("password-change-save"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Checkbox(
                         checked = saveProtectedCredential,
-                        onCheckedChange = { saveProtectedCredential = it },
+                        onCheckedChange = null,
                         enabled = protectedCredentialAvailable,
-                        modifier = Modifier.testTag("password-change-save"),
                     )
                     Text(stringResource(R.string.password_change_save_with_android))
                 }

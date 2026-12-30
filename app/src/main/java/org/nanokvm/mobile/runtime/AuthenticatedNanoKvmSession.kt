@@ -1,6 +1,5 @@
 package org.nanokvm.mobile.runtime
 
-import java.util.concurrent.atomic.AtomicBoolean
 import org.nanokvm.protocol.GpioAction
 import org.nanokvm.protocol.GpioStatus
 import org.nanokvm.protocol.NanoKvmApi
@@ -24,16 +23,24 @@ internal class AuthenticatedNanoKvmSession(
     val vmInfo: VmInfo,
     val capabilities: NanoKvmServerCapabilities,
 ) : AutoCloseable {
-    private val closed = AtomicBoolean(false)
+    private var closed = false
 
     val supportsManualResolution =
         NanoKvmApplicationVersion.parse(vmInfo.application)?.supportsManualResolution == true
     val console = NanoKvmConsoleFeatureGateway(client.api)
 
-    override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+    // Forget local credentials immediately. The caller must close the returned transport
+    // outside any session lock because shutting down OkHttp can block.
+    @Synchronized
+    fun beginClose(): AutoCloseable? {
+        if (closed) return null
+        closed = true
         client.forgetSession()
-        client.close()
+        return client
+    }
+
+    override fun close() {
+        beginClose()?.close()
     }
 }
 

@@ -22,8 +22,11 @@ sealed interface AppNotice {
 
 enum class SimpleNotice {
     ScrollSensitivitySaveFailed,
+    ConsoleDefaultSaveFailed,
     ThemePreferenceSaveFailed,
     DeviceColourPreferenceSaveFailed,
+    ReconnectPreferenceSaveFailed,
+    LastConnectionSaveFailed,
     MjpegFrameDetectionPreferenceSaveFailed,
     ProfileSaveFailed,
     CertificateDecisionUpdateFailed,

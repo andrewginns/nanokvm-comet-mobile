@@ -3,14 +3,20 @@ package org.nanokvm.mobile.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +24,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -28,15 +35,18 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.LinkOff
@@ -46,6 +56,7 @@ import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Usb
@@ -57,9 +68,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,7 +83,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.separatingHorizontalHingeBounds
+import androidx.compose.material3.adaptive.separatingVerticalHingeBounds
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
 import androidx.compose.material3.adaptive.layout.SupportingPaneScaffold
@@ -86,26 +102,36 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.keepScreenOn
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -114,6 +140,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_EXPANDED_LOWER_BOUND
 import androidx.window.core.layout.WindowSizeClass.Companion.WIDTH_DP_MEDIUM_LOWER_BOUND
@@ -128,7 +155,11 @@ import org.nanokvm.mobile.clipboard.ClipboardRejectionReason
 import org.nanokvm.mobile.clipboard.ClipboardTextWarning
 import org.nanokvm.mobile.clipboard.PasteConfirmationRequest
 import org.nanokvm.mobile.clipboard.PasteTargetBinding
+import org.nanokvm.mobile.clipboard.browserTextAddress
+import org.nanokvm.mobile.clipboard.canUseBrowser
+import org.nanokvm.mobile.clipboard.typingIssue
 import org.nanokvm.mobile.data.HostProfile
+import org.nanokvm.mobile.data.DEFAULT_QUICK_ZOOM_PERCENT
 import org.nanokvm.mobile.data.DEFAULT_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.MAX_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.MIN_SCROLL_SENSITIVITY
@@ -141,37 +172,50 @@ import org.nanokvm.mobile.runtime.ApprovedPasteRequest
 import org.nanokvm.mobile.runtime.ApprovedPhase3Destination
 import org.nanokvm.mobile.runtime.ApprovedPicoClawDestination
 import org.nanokvm.mobile.runtime.ConnectionState
+import org.nanokvm.mobile.runtime.ConsoleMessage
 import org.nanokvm.mobile.runtime.isSessionUsable
+import org.nanokvm.mobile.runtime.SpeakerState
 import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.DesktopRequest
+import org.nanokvm.mobile.runtime.DesktopSettings
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.runtime.MouseButton
+import org.nanokvm.mobile.runtime.Phase3Surface
 import org.nanokvm.mobile.runtime.NanoKvmOfflineUpdateGateway
 import org.nanokvm.mobile.runtime.NanoKvmOfflineUpdatePhase
-import org.nanokvm.mobile.runtime.NanoKvmOfflineUpdateSource
 import org.nanokvm.mobile.runtime.NanoKvmOfflineUpdateUiState
-import org.nanokvm.mobile.platform.NanoKvmOfflineUpdateDocumentSelectionResult
 import org.nanokvm.mobile.platform.NanoKvmOfflineUpdateDocumentSource
 import org.nanokvm.mobile.runtime.RemoteInputSink
+import org.nanokvm.mobile.runtime.RemoteKey
+import org.nanokvm.mobile.ui.components.remoteKeyForAndroidKeyCode
 import org.nanokvm.mobile.runtime.RemotePastePhase
 import org.nanokvm.mobile.runtime.VideoSurfaceSink
 import org.nanokvm.mobile.runtime.PowerAction
 import org.nanokvm.mobile.runtime.VideoSettings
 import org.nanokvm.mobile.runtime.VideoTransportPreference
+import org.nanokvm.mobile.runtime.toProtocolLayout
 import org.nanokvm.mobile.ui.displayText
+import org.nanokvm.mobile.ui.progressText
+import org.nanokvm.mobile.ui.components.ConnectionPulse
 import org.nanokvm.mobile.ui.components.ConsoleKeyboard
 import org.nanokvm.mobile.ui.components.ImmersiveModeEffect
 import org.nanokvm.mobile.ui.components.LocalEscapeKeyInterceptor
 import org.nanokvm.mobile.ui.components.PointerMode
+import org.nanokvm.mobile.ui.components.RemoteScrollPad
 import org.nanokvm.mobile.ui.components.RemoteViewport
 import org.nanokvm.mobile.ui.components.ViewportAction
 import org.nanokvm.mobile.ui.components.ViewportCommand
 import org.nanokvm.mobile.ui.input.ContextInvalidatingInputSink
+import org.nanokvm.mobile.ui.input.DesktopChoice
 import org.nanokvm.mobile.ui.input.KeyboardContextBoundary
 import org.nanokvm.mobile.ui.input.PointerCaptureController
 import org.nanokvm.mobile.ui.input.PointerCaptureReleaseReason
 import org.nanokvm.mobile.ui.input.PointerCaptureState
+import org.nanokvm.mobile.ui.components.PoliteStatus
 import org.nanokvm.mobile.ui.theme.ConsoleMaterialTheme
 import org.nanokvm.mobile.ui.theme.LocalConsoleColorScheme
+import org.nanokvm.mobile.ui.theme.microphoneGlass
 import org.nanokvm.protocol.NanoKvmCapability
 import org.nanokvm.protocol.NanoKvmCapabilitySupport
 
@@ -179,6 +223,7 @@ private sealed interface ConsoleOverlay {
     data object None : ConsoleOverlay
     data object VideoSettings : ConsoleOverlay
     data object ScrollSettings : ConsoleOverlay
+    data object MicrophoneShortcuts : ConsoleOverlay
     data object PowerMenu : ConsoleOverlay
     data object MoreMenu : ConsoleOverlay
     data object DeviceInfo : ConsoleOverlay
@@ -222,6 +267,7 @@ private val ConsoleOverlay.saveableCode: Int
         ConsoleOverlay.Automation -> 10
         ConsoleOverlay.OperatorTools -> 11
         ConsoleOverlay.PicoClaw -> 12
+        ConsoleOverlay.MicrophoneShortcuts -> 13
     }
 
 private fun Int.toConsoleOverlay(): ConsoleOverlay = when (this) {
@@ -237,10 +283,12 @@ private fun Int.toConsoleOverlay(): ConsoleOverlay = when (this) {
     10 -> ConsoleOverlay.Automation
     11 -> ConsoleOverlay.OperatorTools
     12 -> ConsoleOverlay.PicoClaw
+    13 -> ConsoleOverlay.MicrophoneShortcuts
     else -> ConsoleOverlay.None
 }
 
 private fun ConsoleOverlay.dismissSessionBoundOverlay(): ConsoleOverlay = when (this) {
+    ConsoleOverlay.MicrophoneShortcuts,
     ConsoleOverlay.VirtualMedia,
     ConsoleOverlay.WakeOnLan,
     ConsoleOverlay.DeviceInfo,
@@ -267,19 +315,35 @@ internal fun ConsoleScreen(
     pendingSharedPaste: ClipboardPayload? = null,
     onSharedPasteConsumed: (ClipboardPayload) -> Unit,
     sensitiveWorkGeneration: Long = 0,
+    readSensitiveWorkGeneration: (() -> Long)? = null,
+    defaultKeyboardLayout: KeyboardLayout = KeyboardLayout.Us,
+    onKeyboardDefaultChange: (KeyboardLayout) -> Unit = {},
+    defaultTrackpad: Boolean = false,
+    onTrackpadDefaultChange: (Boolean) -> Unit = {},
     scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
     onScrollSensitivityChange: (Float) -> Unit,
+    quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    onQuickZoomPercentChange: (Int) -> Unit = {},
+    showPanBarInstructions: Boolean = false,
+    onShowPanBarInstructionsChange: (Boolean) -> Unit = {},
+    skipMicrophoneConfirmation: Boolean = false,
+    onSkipMicrophoneConfirmationChange: (Boolean) -> Unit = {},
+    desktopSettings: DesktopSettings = DesktopSettings(),
+    onDesktopSettingsChange: (DesktopSettings) -> Unit = {},
+    minimalModeShortcuts: MinimalModeShortcuts = MinimalModeShortcuts.Default,
+    onMinimalModeShortcutsChange: (MinimalModeShortcuts) -> Unit = {},
     mjpegFrameDetectionEnabled: Boolean = false,
     onMjpegFrameDetectionEnabledChange: (Boolean) -> Unit,
     passwordChangeInProgress: Boolean = false,
     canProtectPassword: Boolean = false,
+    windowAdaptiveInfo: WindowAdaptiveInfo = currentWindowAdaptiveInfo(),
     onPasswordChange: (
         destination: ApprovedAdministrationDestination,
         username: String,
         password: CharArray,
         saveProtectedCredential: Boolean,
     ) -> Unit,
-) {
+) = ConsoleMaterialTheme {
     val drafts = sessionDraftOwner
     val keyboardContextBoundary = remember { KeyboardContextBoundary() }
     val contextualInput = remember(input, keyboardContextBoundary) {
@@ -300,8 +364,8 @@ internal fun ConsoleScreen(
             sessionUsable = session.connection.isSessionUsable,
         )
     }
-    val windowAdaptiveInfo = currentWindowAdaptiveInfo()
     val coreControls = features.core
+    val applianceControls = features.appliance != null
     val phase3Controls = features.phase3
     val administrationControls = features.administration
     val operatorControls = features.operator
@@ -311,13 +375,14 @@ internal fun ConsoleScreen(
     val automationOwner = features.automation
     val offlineUpdateOwner = features.offlineUpdate
     var pointerMode by rememberSaveable(stateSaver = pointerModeSaver) {
-        mutableStateOf(PointerMode.Direct)
+        mutableStateOf(if (defaultTrackpad) PointerMode.Trackpad else PointerMode.Direct)
     }
     val pointerCaptureController = remember { PointerCaptureController() }
     val pointerCaptureState = pointerCaptureController.state
     var keyboardVisible by rememberSaveable { mutableStateOf(false) }
-    var keyboardLayout by rememberSaveable { mutableStateOf(KeyboardLayout.Us) }
+    var keyboardLayout by rememberSaveable { mutableStateOf(defaultKeyboardLayout) }
     var viewNavigationVisible by rememberSaveable { mutableStateOf(true) }
+    var trackpadDragging by remember(session.inputReleaseGeneration, session.sessionGeneration) { mutableStateOf(false) }
     var controlsExpanded by rememberSaveable { mutableStateOf(false) }
     var fitRequest by rememberSaveable(
         profile.id,
@@ -329,60 +394,60 @@ internal fun ConsoleScreen(
     var overlay by rememberSaveable(stateSaver = consoleOverlaySaver) {
         mutableStateOf<ConsoleOverlay>(ConsoleOverlay.None)
     }
-    val offlineDocumentHandoff = remember { OfflineUpdateDocumentHandoff() }
-    var offlineDocumentSequence by remember { mutableLongStateOf(0L) }
-    var offlineDocumentPending by remember { mutableStateOf(false) }
-    var offlinePickerTarget by remember { mutableStateOf<OfflineUpdatePickerTarget?>(null) }
-    var offlineResultSensitiveGeneration by remember { mutableLongStateOf(-1L) }
+    LaunchedEffect(features, overlay) {
+        val available = when (overlay) {
+            ConsoleOverlay.PowerMenu, ConsoleOverlay.VideoSettings, ConsoleOverlay.DeviceInfo -> applianceControls
+            ConsoleOverlay.VirtualMedia, ConsoleOverlay.WakeOnLan -> phase3Controls != null
+            ConsoleOverlay.OfflineUpdate -> offlineUpdateOwner != null
+            ConsoleOverlay.Automation -> automationOwner != null
+            ConsoleOverlay.OperatorTools -> operatorControls != null
+            ConsoleOverlay.Administration -> administrationControls != null
+            ConsoleOverlay.PicoClaw -> picoClawControls != null
+            ConsoleOverlay.MicrophoneShortcuts -> features.microphone != null
+            else -> true
+        }
+        if (!available) overlay = ConsoleOverlay.None
+    }
+    val offlineDocumentHandoff = drafts.offlineDocumentHandoff
+    val pendingDocument = offlineDocumentHandoff.pending
     val currentSensitiveWorkGeneration by rememberUpdatedState(sensitiveWorkGeneration)
-    val currentOfflinePickerTarget by rememberUpdatedState(
-        OfflineUpdatePickerTarget(profile.id, profile.authority),
-    )
+    fun liveSensitiveGeneration(): Long =
+        readSensitiveWorkGeneration?.invoke() ?: currentSensitiveWorkGeneration
     val context = LocalContext.current
-    val offlineDocumentLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        val target = offlinePickerTarget
-        offlinePickerTarget = null
-        if (uri == null || target != currentOfflinePickerTarget) {
-            offlineDocumentHandoff.clear()
-            offlineDocumentPending = false
-            if (overlay == ConsoleOverlay.OfflineUpdate) overlay = ConsoleOverlay.None
-            return@rememberLauncherForActivityResult
-        }
-        val selection = NanoKvmOfflineUpdateDocumentSource.select(
-            contentResolver = context.contentResolver,
-            uri = uri,
-        )
-        offlineDocumentHandoff.replace(selection)
-        offlineDocumentPending = true
-        offlineResultSensitiveGeneration = currentSensitiveWorkGeneration
-        offlineDocumentSequence++
-        offlineUpdateOwner?.setOfflineUpdateSurfaceVisible(true)
-        overlay = if (offlineUpdateOwner != null) {
-            ConsoleOverlay.OfflineUpdate
-        } else {
-            ConsoleOverlay.None
-        }
-        if (offlineUpdateOwner == null) {
-            offlineDocumentHandoff.clear()
-            offlineDocumentPending = false
+    val resources = LocalResources.current
+    val offlineDocumentLauncher = key(profile.id, profile.authority) {
+        rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val intent = drafts.takeOfflinePickerIntent() ?: return@rememberLauncherForActivityResult
+            val resultGeneration = liveSensitiveGeneration()
+            if (intent.profileId != profile.id || intent.authority != profile.authority ||
+                resultGeneration - intent.sensitiveWorkGeneration !in 0L..1L ||
+                offlineUpdateOwner == null
+            ) {
+                return@rememberLauncherForActivityResult
+            }
+            offlineDocumentHandoff.stage(
+                intent,
+                resultGeneration,
+                uri?.let { NanoKvmOfflineUpdateDocumentSource.select(context.contentResolver, it) },
+            )
+            offlineUpdateOwner.setOfflineUpdateSurfaceVisible(true)
+            overlay = ConsoleOverlay.OfflineUpdate
         }
     }
     val closeOfflineUpdate = {
-        offlinePickerTarget = null
+        drafts.takeOfflinePickerIntent()
         offlineDocumentHandoff.clear()
-        offlineDocumentPending = false
         if (overlay == ConsoleOverlay.OfflineUpdate) overlay = ConsoleOverlay.None
         offlineUpdateOwner?.setOfflineUpdateSurfaceVisible(false)
         Unit
     }
-    val chooseOfflineUpdateDocument = {
-        offlinePickerTarget = currentOfflinePickerTarget
+    val chooseOfflineUpdateDocument = choose@{
+        if (drafts.offlinePickerIntent != null) return@choose Unit
+        drafts.offlinePickerIntent = OfflineUpdatePickerIntent(profile.id, profile.authority, liveSensitiveGeneration())
         try {
             offlineDocumentLauncher.launch(OFFLINE_UPDATE_MIME_TYPES)
         } catch (_: RuntimeException) {
-            offlinePickerTarget = null
+            drafts.takeOfflinePickerIntent()
             offlineUpdateOwner?.currentOfflineUpdateGateway()?.rejectDocumentSelection()
         }
         Unit
@@ -428,7 +493,34 @@ internal fun ConsoleScreen(
         authority = profile.authority,
         sessionGeneration = session.sessionGeneration,
     )
-    ImmersiveModeEffect(immersiveMode)
+    val speaker = features.speaker?.let {
+        speakerAction(it, currentCoreDestination, session.connection.isSessionUsable)
+    }
+    val microphone = features.microphone?.let {
+        microphoneAction(
+            controls = it,
+            destination = currentCoreDestination,
+            name = profile.name,
+            connected = session.connection.isSessionUsable,
+            skipConfirmation = skipMicrophoneConfirmation,
+            onSkipConfirmationChange = onSkipMicrophoneConfirmationChange,
+            shortcuts = minimalModeShortcuts,
+            onEditShortcuts = {
+                controlsExpanded = false
+                overlay = ConsoleOverlay.MicrophoneShortcuts
+            },
+        ) {
+            controlsExpanded = false
+        }
+    }
+    // Minimal mode temporarily borrows the trackpad and full screen. Preserve both user settings.
+    val minimal = microphone?.minimal == true
+    val effectivePointerMode = if (minimal) PointerMode.Trackpad else pointerMode
+    val fullScreen = immersiveMode || minimal
+    fun exitFullScreen() {
+        if (minimal) microphone.exitMinimal() else immersiveMode = false
+    }
+    ImmersiveModeEffect(fullScreen)
     val currentAdministrationDestination = ApprovedAdministrationDestination(
         profileId = profile.id,
         authority = profile.authority,
@@ -453,17 +545,20 @@ internal fun ConsoleScreen(
         authority = profile.authority,
         sessionGeneration = session.sessionGeneration,
     )
-    val phase3SurfaceVisible = overlay == ConsoleOverlay.VirtualMedia ||
-        overlay == ConsoleOverlay.WakeOnLan
+    val phase3Surface = when (overlay) {
+        ConsoleOverlay.VirtualMedia -> Phase3Surface.VirtualMedia
+        ConsoleOverlay.WakeOnLan -> Phase3Surface.WakeOnLan
+        else -> null
+    }
     val administrationSurfaceVisible = overlay == ConsoleOverlay.Administration
     val offlineUpdateSurfaceVisible = overlay == ConsoleOverlay.OfflineUpdate
     val operatorSurfaceVisible = overlay == ConsoleOverlay.OperatorTools
     val automationSurfaceVisible = overlay == ConsoleOverlay.Automation
     val picoClawSurfaceVisible = overlay == ConsoleOverlay.PicoClaw
-    DisposableEffect(phase3SurfaceVisible, phase3Controls) {
-        if (phase3SurfaceVisible) phase3Controls?.setPhase3SurfaceVisible(true)
+    DisposableEffect(phase3Surface, phase3Controls) {
+        if (phase3Surface != null) phase3Controls?.setPhase3Surface(phase3Surface)
         onDispose {
-            if (phase3SurfaceVisible) phase3Controls?.setPhase3SurfaceVisible(false)
+            if (phase3Surface != null) phase3Controls?.setPhase3Surface(null)
         }
     }
     DisposableEffect(administrationSurfaceVisible, administrationControls) {
@@ -479,9 +574,6 @@ internal fun ConsoleScreen(
         onDispose {
             offlineUpdateOwner?.setOfflineUpdateSurfaceVisible(false)
         }
-    }
-    DisposableEffect(offlineDocumentHandoff) {
-        onDispose { offlineDocumentHandoff.close() }
     }
     DisposableEffect(operatorSurfaceVisible, operatorControls) {
         if (operatorSurfaceVisible) operatorControls?.setOperatorSurfaceVisible(true)
@@ -513,6 +605,7 @@ internal fun ConsoleScreen(
         pendingPowerAction = null
         disconnectConfirmationVisible = false
         if (!session.connection.isSessionUsable) {
+            keyboardVisible = false
             if (
                 pointerMode == PointerMode.Captured ||
                 pointerCaptureController.state != PointerCaptureState.Idle
@@ -525,7 +618,7 @@ internal fun ConsoleScreen(
             if (pointerMode == PointerMode.Captured) pointerMode = PointerMode.Trackpad
             if (
                 session.connection == ConnectionState.Failed ||
-                (!offlineDocumentPending && offlinePickerTarget == null)
+                (offlineDocumentHandoff.pending == null && drafts.offlinePickerIntent == null)
             ) {
                 closeOfflineUpdate()
             }
@@ -538,18 +631,28 @@ internal fun ConsoleScreen(
         null
     }
     LaunchedEffect(
+        profile.id,
+        profile.authority,
         offlineUpdateSurfaceVisible,
         session.connection,
         session.sessionGeneration,
-        offlineDocumentSequence,
+        pendingDocument,
+        sensitiveWorkGeneration,
         offlineUpdateGateway,
     ) {
-        if (
-            offlineUpdateSurfaceVisible && offlineDocumentPending &&
-            session.connection.isSessionUsable && offlineUpdateGateway != null
+        val document = pendingDocument ?: return@LaunchedEffect
+        if (!document.matches(profile.id, profile.authority, liveSensitiveGeneration())) {
+            offlineDocumentHandoff.clear()
+        } else if (session.connection.isSessionUsable && offlineUpdateOwner != null &&
+            sensitiveWorkGeneration == liveSensitiveGeneration()
         ) {
-            if (offlineDocumentHandoff.deliverTo(offlineUpdateGateway)) {
-                offlineDocumentPending = false
+            if (!offlineUpdateSurfaceVisible) {
+                overlay = ConsoleOverlay.OfflineUpdate
+            } else {
+                offlineUpdateOwner.setOfflineUpdateSurfaceVisible(true)
+                offlineUpdateOwner.currentOfflineUpdateGateway()?.let { gateway ->
+                    offlineDocumentHandoff.deliverTo(document, gateway)
+                }
             }
         }
     }
@@ -596,14 +699,28 @@ internal fun ConsoleScreen(
             pasteError = null
             revealSensitivePaste = false
             pendingPhase3Action = null
-            if (offlineResultSensitiveGeneration != sensitiveWorkGeneration) {
-                offlineDocumentHandoff.clear()
-                offlineDocumentPending = false
-                if (overlay == ConsoleOverlay.OfflineUpdate) overlay = ConsoleOverlay.None
+            if (offlineDocumentHandoff.pending == null && drafts.offlinePickerIntent == null &&
+                overlay == ConsoleOverlay.OfflineUpdate
+            ) {
+                overlay = ConsoleOverlay.None
             }
             overlay = overlay.dismissSessionBoundOverlay()
             observedSensitiveWorkGeneration = sensitiveWorkGeneration
         }
+    }
+    LaunchedEffect(minimal) {
+        if (minimal) {
+            keyboardContextBoundary.invalidate()
+            keyboardVisible = false
+            controlsExpanded = false
+            if (trackpadDragging) {
+                contextualInput.mouseButton(MouseButton.Left, false)
+                trackpadDragging = false
+            }
+        }
+    }
+    LaunchedEffect(effectivePointerMode, session.sessionGeneration, session.connection.isSessionUsable) {
+        if (session.connection.isSessionUsable) input.selectRelativePointer(effectivePointerMode != PointerMode.Direct)
     }
     LaunchedEffect(pointerCaptureState) {
         if (
@@ -614,15 +731,25 @@ internal fun ConsoleScreen(
             pointerMode = PointerMode.Trackpad
         }
     }
-    LaunchedEffect(immersiveMode, keyboardVisible, pointerCaptureState) {
-        if (
-            immersiveMode &&
-            !keyboardVisible &&
-            pointerCaptureState != PointerCaptureState.Active &&
-            pointerCaptureState != PointerCaptureState.Requesting
-        ) {
-            consoleFocusRequester.requestFocus()
-        }
+    // Never restore a query or an in-progress gesture into another session or Activity.
+    var quickOpen by remember(currentCoreDestination, sensitiveWorkGeneration, session.connection, pendingSharedPaste) {
+        mutableStateOf(false)
+    }
+    val hardwareKeyboardEnabled = session.connection.isSessionUsable && !keyboardVisible && !quickOpen &&
+        !controlsExpanded && overlay == ConsoleOverlay.None && pasteRequest == null &&
+        pendingPowerAction == null && !disconnectConfirmationVisible &&
+        pointerMode != PointerMode.Captured && pointerCaptureState == PointerCaptureState.Idle
+    var consoleOwnsFocus by remember { mutableStateOf(false) }
+    val heldHardwareKeys = remember(contextualInput) { mutableSetOf<RemoteKey>() }
+    fun releaseHardwareKeys() {
+        heldHardwareKeys.forEach { contextualInput.key(it, false) }
+        heldHardwareKeys.clear()
+    }
+    DisposableEffect(hardwareKeyboardEnabled, contextualInput, session.inputReleaseGeneration) {
+        onDispose { releaseHardwareKeys() }
+    }
+    LaunchedEffect(hardwareKeyboardEnabled, fullScreen) {
+        if (hardwareKeyboardEnabled) consoleFocusRequester.requestFocus()
     }
     LaunchedEffect(
         pendingSharedPaste,
@@ -658,13 +785,15 @@ internal fun ConsoleScreen(
             contextualInput.moveRelative(0, 0)
         }
         pointerMode = selected
+        if (selected != PointerMode.Captured) onTrackpadDefaultChange(selected == PointerMode.Trackpad)
         if (selected == PointerMode.Captured) {
             controlsExpanded = false
             keyboardVisible = false
             pointerCaptureController.request()
         }
     }
-    val toggleKeyboard = {
+    val toggleKeyboard = toggle@{
+        if (!session.connection.isSessionUsable) return@toggle
         val showing = !keyboardVisible
         keyboardVisible = showing
         if (showing) {
@@ -676,6 +805,40 @@ internal fun ConsoleScreen(
         } else {
             contextualInput.releaseAllInput()
         }
+    }
+    val desktop = features.desktop?.let { controls ->
+        val ready = controls.available(session) && session.pasteProgress == null &&
+            pointerMode != PointerMode.Captured && pointerCaptureState == PointerCaptureState.Idle &&
+            !trackpadDragging && pasteRequest == null && pendingSharedPaste == null &&
+            overlay == ConsoleOverlay.None && !disconnectConfirmationVisible
+        DesktopTools(
+            settings = desktopSettings,
+            enabled = ready,
+            open = {
+                if (ready && sensitiveWorkGeneration == liveSensitiveGeneration()) {
+                    releaseHardwareKeys()
+                    keyboardVisible = false
+                    controlsExpanded = false
+                    contextualInput.releaseAllInput()
+                    quickOpen = true
+                }
+            },
+            send = { request ->
+                if (ready && sensitiveWorkGeneration == liveSensitiveGeneration()) {
+                    keyboardContextBoundary.invalidate()
+                    if (controls.send(currentCoreDestination, request, keyboardLayout)) {
+                        quickOpen = false
+                        HostClipboard.entries.firstOrNull { it.request == request }?.let {
+                            val message = resources.getString(R.string.host_shortcut_sent, it.request.sequence.label)
+                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                        if (request is DesktopRequest.Search && !minimal) keyboardVisible = true
+                    } else {
+                        android.widget.Toast.makeText(context, R.string.quick_unavailable, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
     }
     val toggleViewNavigation = {
         contextualInput.releaseAllInput()
@@ -708,6 +871,7 @@ internal fun ConsoleScreen(
     }
     BackHandler {
         when {
+            minimal -> microphone.exitMinimal()
             pointerMode == PointerMode.Captured ||
                 pointerCaptureState != PointerCaptureState.Idle -> {
                 pointerCaptureController.release(PointerCaptureReleaseReason.Back)
@@ -723,52 +887,126 @@ internal fun ConsoleScreen(
         }
     }
 
-    ConsoleMaterialTheme {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .onPreviewKeyEvent { event ->
-                    val handled = immersiveEscape.onKeyEvent(
-                        event = event.nativeKeyEvent,
-                        enabled = immersiveMode,
-                        onEscape = { immersiveMode = false },
-                    )
-                    if (
-                        handled &&
-                        event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE
-                    ) {
-                        immersiveEscapeInProgress = when (event.nativeKeyEvent.action) {
-                            android.view.KeyEvent.ACTION_DOWN -> true
-                            android.view.KeyEvent.ACTION_UP -> false
-                            else -> immersiveEscapeInProgress
-                        }
-                    }
-                    handled
-                }
-                .then(
-                    if ((immersiveMode || immersiveEscapeInProgress) && !keyboardVisible) {
-                        Modifier.focusRequester(consoleFocusRequester).focusable()
-                    } else {
-                        Modifier
-                    },
+    var contentOrigin by remember { mutableStateOf<Offset?>(null) }
+    val keyboardContent = remember {
+        movableContentOf<ConsoleContentState> { state -> ConsoleKeyboardContent(state) }
+    }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (microphone?.active == true || speaker?.state?.active == true) Modifier.keepScreenOn() else Modifier)
+            .onPreviewKeyEvent { event ->
+                val handled = immersiveEscape.onKeyEvent(
+                    event = event.nativeKeyEvent,
+                    enabled = fullScreen,
+                    onEscape = ::exitFullScreen,
                 )
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding(),
+                if (
+                    handled &&
+                    event.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_ESCAPE
+                ) {
+                    immersiveEscapeInProgress = when (event.nativeKeyEvent.action) {
+                        android.view.KeyEvent.ACTION_DOWN -> true
+                        android.view.KeyEvent.ACTION_UP -> false
+                        else -> immersiveEscapeInProgress
+                    }
+                }
+                if (handled) return@onPreviewKeyEvent true
+                val nativeEvent = event.nativeKeyEvent
+                if (!hardwareKeyboardEnabled || !consoleOwnsFocus || nativeEvent.isSystem ||
+                    nativeEvent.flags and android.view.KeyEvent.FLAG_SOFT_KEYBOARD != 0
+                ) {
+                    return@onPreviewKeyEvent false
+                }
+                val key = remoteKeyForAndroidKeyCode(nativeEvent.keyCode)
+                    ?: return@onPreviewKeyEvent false
+                when (nativeEvent.action) {
+                    android.view.KeyEvent.ACTION_DOWN -> {
+                        if (nativeEvent.repeatCount == 0 && heldHardwareKeys.add(key)) {
+                            contextualInput.key(key, true)
+                        }
+                        true
+                    }
+                    android.view.KeyEvent.ACTION_UP -> {
+                        if (heldHardwareKeys.remove(key)) contextualInput.key(key, false)
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .then(
+                if ((hardwareKeyboardEnabled || immersiveEscapeInProgress) && !keyboardVisible) {
+                    Modifier.focusRequester(consoleFocusRequester)
+                        .onFocusChanged {
+                            consoleOwnsFocus = it.isFocused
+                            if (!it.isFocused) releaseHardwareKeys()
+                        }
+                        .focusable()
+                } else {
+                    Modifier
+                },
+            )
+            // Keep the margins beside a display cutout touchable in either orientation.
+            .then(if (minimal) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing).imePadding()),
         ) {
         val availableWidth = maxWidth
         val availableHeight = maxHeight
-        val windowSizeClass = windowAdaptiveInfo.windowSizeClass
-        val expandedWidth = windowSizeClass.isWidthAtLeastBreakpoint(
-            WIDTH_DP_EXPANDED_LOWER_BOUND,
-        ) || availableWidth.value >= WIDTH_DP_EXPANDED_LOWER_BOUND.toFloat()
-        val compactWidth = !windowSizeClass.isWidthAtLeastBreakpoint(
-            WIDTH_DP_MEDIUM_LOWER_BOUND,
-        ) && availableWidth.value < WIDTH_DP_MEDIUM_LOWER_BOUND.toFloat()
+        val expandedWidth = availableWidth >= WIDTH_DP_EXPANDED_LOWER_BOUND.dp
+        val compactWidth = availableWidth < WIDTH_DP_MEDIUM_LOWER_BOUND.dp
+        val fittedVideoHeight = if (session.remoteWidth > 0 && session.remoteHeight > 0) {
+            availableWidth * (session.remoteHeight.toFloat() / session.remoteWidth)
+        } else {
+            availableHeight
+        }
+        val videoAndControlsFit = availableHeight - fittedVideoHeight >= MIN_BOTTOM_DOCK_HEIGHT
+        val density = LocalDensity.current
+        val posture = windowAdaptiveInfo.windowPosture
+        val bookPanesFit = contentOrigin?.let { origin ->
+            with(density) {
+                posture.separatingVerticalHingeBounds.any { hinge ->
+                    (hinge.left - origin.x).toDp() >= MIN_BOOK_PANE_WIDTH &&
+                        availableWidth - (hinge.right - origin.x).toDp() >= MIN_BOOK_PANE_WIDTH
+                }
+            }
+        } == true
+        val tabletopHinge = contentOrigin?.takeIf { posture.isTabletop && !minimal }?.let { origin ->
+            with(density) {
+                posture.separatingHorizontalHingeBounds.firstOrNull {
+                    it.right > origin.x && it.left < origin.x + availableWidth.toPx() &&
+                        (it.top - origin.y).toDp() >= MIN_TABLETOP_VIDEO_HEIGHT
+                }?.let { hinge ->
+                    (hinge.top - origin.y).toDp() to (hinge.bottom - origin.y).toDp()
+                }
+            }
+        }
+        val tabletopDockHeight = tabletopHinge?.let { (availableHeight - it.second).coerceAtLeast(0.dp) }
+        val dockTabletopTools =
+            tabletopDockHeight != null && tabletopDockHeight >= MIN_TABLETOP_TOOL_HEIGHT
         val presentation = consoleControlsPresentation(
             isExpandedWidth = expandedWidth,
             isCompactWidth = compactWidth,
-            heightDp = availableHeight.value,
+            heightDp = (tabletopHinge?.first ?: availableHeight).value,
+            videoAndControlsFit = videoAndControlsFit,
+            bookPanesFit = bookPanesFit,
+            tabletop = dockTabletopTools,
         )
+        val reserveCompactVideo = presentation == ConsoleControlsPresentation.BottomSheet &&
+            fittedVideoHeight <= availableHeight * 0.5f
+        val videoAreaHeight = when {
+            tabletopHinge != null -> tabletopHinge.first.coerceAtMost(availableHeight)
+            !controlsExpanded -> availableHeight
+            // Share one pixel boundary. Rounding both halves of a split independently
+            // can put the dock one pixel over the last row of video.
+            presentation == ConsoleControlsPresentation.BottomDock || reserveCompactVideo ->
+                with(density) { fittedVideoHeight.roundToPx().toDp() }
+            else -> availableHeight
+        }
+        val controlsBelowVideo = presentation == ConsoleControlsPresentation.BottomDock ||
+            reserveCompactVideo || dockTabletopTools
+        // Measure after IME insets. The bottom half of a tabletop fold has its own toolbar.
+        val typing = !minimal && keyboardVisible && session.connection.isSessionUsable
+        val compactTyping = typing && !dockTabletopTools && availableHeight < 220.dp
+        var extraKeysExpanded by remember(compactTyping) { mutableStateOf(false) }
         val consoleContentState = ConsoleContentState(
             destinationName = profile.name.ifBlank { profile.authority },
             authority = profile.authority,
@@ -777,20 +1015,35 @@ internal fun ConsoleScreen(
             keyboardContextBoundary = keyboardContextBoundary,
             correctionContextKey = correctionContextKey,
             videoSurface = videoSurface,
-            pointerMode = pointerMode,
+            pointerMode = effectivePointerMode,
             pointerCaptureController = pointerCaptureController,
             fitRequest = fitRequest,
             scrollSensitivity = scrollSensitivity,
-            keyboardVisible = keyboardVisible,
+            quickZoomPercent = quickZoomPercent,
+            showPanBarInstructions = showPanBarInstructions,
+            microphone = microphone,
+            speaker = speaker,
+            desktop = desktop,
+            keyboardVisible = typing,
+            compactTyping = compactTyping,
+            iconOnlyExtraKeys = compactTyping && (availableWidth < 528.dp || density.fontScale > 1.2f),
+            extraKeysExpanded = extraKeysExpanded,
+            onToggleExtraKeys = { extraKeysExpanded = !extraKeysExpanded },
             keyboardLayout = keyboardLayout,
-            viewNavigationVisible = viewNavigationVisible,
-            showQuickActionLabels =
-                availableWidth.value >= WIDTH_DP_MEDIUM_LOWER_BOUND.toFloat(),
+            viewNavigationVisible = !minimal && viewNavigationVisible && !compactTyping && session.connection.isSessionUsable &&
+                !(controlsExpanded && controlsBelowVideo),
+            quickActionsVisible = !minimal && !controlsExpanded && !dockTabletopTools && !extraKeysExpanded,
+            showQuickActionLabels = !compactWidth &&
+                availableHeight.value >= COMPACT_PORTRAIT_MIN_HEIGHT_DP &&
+                LocalDensity.current.fontScale < LARGE_TEXT_LAYOUT_FONT_SCALE,
             viewportCommand = viewportCommand,
-            immersiveMode = immersiveMode,
-            onExitImmersive = { immersiveMode = false },
+            immersiveMode = fullScreen,
+            onExitImmersive = ::exitFullScreen,
             onKeyboard = toggleKeyboard,
-            onKeyboardLayoutChange = { keyboardLayout = it },
+            onKeyboardLayoutChange = {
+                keyboardLayout = it
+                onKeyboardDefaultChange(it)
+            },
             onClipboard = {
                 if (session.pasteProgress != null) {
                     coreControls.cancelPaste()
@@ -798,16 +1051,35 @@ internal fun ConsoleScreen(
                     requestClipboardPaste()
                 }
             },
-            onOpenControls = { controlsExpanded = true },
+            onOpenControls = {
+                if (!controlsExpanded) {
+                    if (pointerMode == PointerMode.Captured) {
+                        pointerCaptureController.release(PointerCaptureReleaseReason.FocusLost)
+                        pointerMode = PointerMode.Trackpad
+                    }
+                    releaseHardwareKeys()
+                    contextualInput.releaseAllInput()
+                    keyboardVisible = false
+                }
+                controlsExpanded = true
+            },
             onHideKeyboard = {
                 keyboardVisible = false
                 contextualInput.releaseAllInput()
             },
             onViewportAction = requestViewportAction,
-            onCtrlAltDelete = { requestPowerAction(PowerAction.CtrlAltDelete) },
+            onCtrlAltDelete = {
+                if (applianceControls) requestPowerAction(PowerAction.CtrlAltDelete)
+                else {
+                    contextualInput.releaseAllInput()
+                    val chord = listOf(RemoteKey.Control, RemoteKey.Alt, RemoteKey.Delete)
+                    chord.forEach { contextualInput.key(it, true) }
+                    chord.asReversed().forEach { contextualInput.key(it, false) }
+                }
+            },
             onRetryConnection = {
-                contextualInput.releaseAllInput()
-                if (session.status == org.nanokvm.mobile.runtime.ConsoleMessage.AuthenticationExpired) {
+                if (!session.connection.isSessionUsable) contextualInput.releaseAllInput()
+                if (session.status == ConsoleMessage.AuthenticationExpired) {
                     onReauthenticate()
                 } else {
                     coreControls.reconnect()
@@ -821,12 +1093,20 @@ internal fun ConsoleScreen(
         )
         val controlsContent: @Composable (Modifier) -> Unit = { controlsModifier ->
             ConsoleControlContent(
+                applianceControls = applianceControls,
+                microphone = microphone,
+                speaker = speaker,
+                desktop = desktop,
                 profile = profile,
                 session = session,
                 pointerMode = pointerMode,
                 keyboardVisible = keyboardVisible,
                 viewNavigationVisible = viewNavigationVisible,
                 scrollSensitivity = scrollSensitivity,
+                quickZoomPercent = quickZoomPercent,
+                onQuickZoomPercentChange = onQuickZoomPercentChange,
+                showPanBarInstructions = showPanBarInstructions,
+                onShowPanBarInstructionsChange = onShowPanBarInstructionsChange,
                 onClose = { controlsExpanded = false },
                 onKeyboard = toggleKeyboard,
                 onClipboard = {
@@ -839,6 +1119,12 @@ internal fun ConsoleScreen(
                 },
                 onPointerMode = selectPointerMode,
                 onViewNavigation = toggleViewNavigation,
+                trackpadDragging = trackpadDragging,
+                onToggleDrag = {
+                    trackpadDragging = !trackpadDragging
+                    contextualInput.mouseButton(MouseButton.Left, trackpadDragging)
+                    controlsExpanded = false
+                },
                 onMouseClick = { button -> contextualInput.sendOneShotMouseClick(button) },
                 onFit = {
                     fitRequest++
@@ -864,6 +1150,16 @@ internal fun ConsoleScreen(
                     controlsExpanded = false
                     overlay = ConsoleOverlay.MoreMenu
                 },
+                onReconnect = consoleContentState.onRetryConnection,
+                onImmersiveMode = {
+                    controlsExpanded = false
+                    immersiveMode = !immersiveMode
+                },
+                immersiveMode = immersiveMode,
+                onDisconnect = {
+                    controlsExpanded = false
+                    requestDisconnect()
+                },
                 modifier = controlsModifier,
             )
         }
@@ -872,6 +1168,7 @@ internal fun ConsoleScreen(
         // pane value change across breakpoints, so the TextureView never leaves its composition
         // slot and the decoder Surface stays attached while the current window is resized.
         val scaffoldDirective = calculatePaneScaffoldDirective(windowAdaptiveInfo).copy(
+            maxHorizontalPartitions = if (bookPanesFit || expandedWidth) 2 else 1,
             horizontalPartitionSpacerSize = 0.dp,
             defaultPanePreferredWidth = SUPPORTING_PANE_WIDTH_DP.dp,
         )
@@ -886,123 +1183,192 @@ internal fun ConsoleScreen(
             },
             tertiary = PaneAdaptedValue.Hidden,
         )
-        SupportingPaneScaffold(
-            directive = scaffoldDirective,
-            value = scaffoldValue,
-            mainPane = {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .testTag(
-                            if (presentation == ConsoleControlsPresentation.SupportingPane) {
-                                "console-layout-supporting-pane"
-                            } else {
-                                "console-layout-single-pane"
-                            },
-                        ),
-                ) {
-                    ConsoleMainContent(consoleContentState)
-                    if (pointerCaptureState != PointerCaptureState.Idle) {
-                        PointerCaptureStatus(
-                            state = pointerCaptureState,
-                            onRetry = pointerCaptureController::request,
-                            onRelease = {
-                                pointerCaptureController.release(
-                                    PointerCaptureReleaseReason.User,
-                                )
-                                pointerMode = PointerMode.Trackpad
-                            },
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                        )
-                    }
-                    if (picoClawState?.value?.manualInputBlockedOrUncertain == true) {
-                        Surface(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(8.dp)
-                                .testTag("picoclaw-global-hid-lock"),
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            shape = MaterialTheme.shapes.large,
-                            tonalElevation = 6.dp,
+        Box(
+            Modifier.fillMaxSize().onGloballyPositioned {
+                contentOrigin = it.positionInWindow()
+            },
+        ) {
+            SupportingPaneScaffold(
+                directive = scaffoldDirective,
+                value = scaffoldValue,
+                mainPane = {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(
+                                if (presentation == ConsoleControlsPresentation.SupportingPane) {
+                                    "console-layout-supporting-pane"
+                                } else {
+                                    "console-layout-single-pane"
+                                },
+                            ),
+                    ) {
+                        ConsoleMainContent(consoleContentState) {
+                            if (!dockTabletopTools) keyboardContent(consoleContentState)
+                        }
+                        if (microphone?.active == true && !minimal && !compactTyping && controlsExpanded &&
+                            !consoleContentState.viewNavigationVisible
                         ) {
-                            Text(
-                                stringResource(R.string.picoclaw_global_lock),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                style = MaterialTheme.typography.labelLarge,
+                            MicrophoneControl(
+                                microphone,
+                                Modifier.align(Alignment.TopEnd).padding(8.dp),
+                                expanded = microphone.meter == null || availableWidth >= 400.dp,
                             )
                         }
-                    }
-                    if (
-                        controlsExpanded &&
-                        presentation == ConsoleControlsPresentation.SideOverlay
-                    ) {
-                        val closeControlsLabel = stringResource(R.string.console_close_controls)
-                        Box(
-                            Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = CONTROL_SCRIM_ALPHA))
-                                .clickable(
-                                    onClickLabel = closeControlsLabel,
-                                    onClick = { controlsExpanded = false },
+                        if (pointerCaptureState != PointerCaptureState.Idle) {
+                            PointerCaptureStatus(
+                                state = pointerCaptureState,
+                                onRetry = pointerCaptureController::request,
+                                onRelease = {
+                                    pointerCaptureController.release(
+                                        PointerCaptureReleaseReason.User,
+                                    )
+                                    pointerMode = PointerMode.Trackpad
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(8.dp)
+                            )
+                        }
+                        if (picoClawState?.value?.manualInputBlockedOrUncertain == true) {
+                            Surface(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(8.dp)
+                                    .testTag("picoclaw-global-hid-lock"),
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                                shape = MaterialTheme.shapes.large,
+                                tonalElevation = 6.dp,
+                            ) {
+                                Text(
+                                    stringResource(R.string.picoclaw_global_lock),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    style = MaterialTheme.typography.labelLarge,
                                 )
-                                .semantics { contentDescription = closeControlsLabel }
-                                .testTag("console-control-scrim"),
-                        )
-                        ConsoleControlSideSurface(
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .width(consoleSideSheetWidth(availableWidth.value).dp)
-                                .fillMaxHeight(),
+                            }
+                        }
+                        if (
+                            controlsExpanded &&
+                            presentation == ConsoleControlsPresentation.SideOverlay
                         ) {
+                            val closeControlsLabel = stringResource(R.string.console_close_controls)
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = CONTROL_SCRIM_ALPHA))
+                                    .clickable(
+                                        onClickLabel = closeControlsLabel,
+                                        onClick = { controlsExpanded = false },
+                                    )
+                                    .semantics { contentDescription = closeControlsLabel }
+                                    .testTag("console-control-scrim"),
+                            )
+                            ConsoleControlSideSurface(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .width(consoleSideSheetWidth(availableWidth.value).dp)
+                                    .fillMaxHeight(),
+                            ) {
+                                controlsContent(Modifier.fillMaxSize())
+                            }
+                        }
+                    }
+                },
+                supportingPane = {
+                    if (
+                        presentation == ConsoleControlsPresentation.SupportingPane && controlsExpanded
+                    ) {
+                        ConsoleControlSideSurface(modifier = Modifier.fillMaxSize()) {
                             controlsContent(Modifier.fillMaxSize())
                         }
                     }
-                }
-            },
-            supportingPane = {
-                if (
-                    presentation == ConsoleControlsPresentation.SupportingPane && controlsExpanded
+                },
+                modifier = Modifier.fillMaxWidth().height(videoAreaHeight),
+            )
+            if (controlsExpanded && presentation == ConsoleControlsPresentation.BottomDock) {
+                ConsoleControlSideSurface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(availableHeight - videoAreaHeight),
                 ) {
-                    ConsoleControlSideSurface(modifier = Modifier.fillMaxSize()) {
-                        controlsContent(Modifier.fillMaxSize())
+                    controlsContent(Modifier.fillMaxSize())
+                }
+            }
+            if (tabletopDockHeight != null && tabletopDockHeight >= MIN_TABLETOP_TOOL_HEIGHT) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(tabletopDockHeight)
+                        .testTag("console-controls-tabletop"),
+                ) {
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        if (controlsExpanded) {
+                            ConsoleControlSideSurface(modifier = Modifier.fillMaxSize()) {
+                                controlsContent(Modifier.fillMaxSize())
+                            }
+                        } else if (session.connection.isSessionUsable) {
+                            TabletopQuickControls(
+                                state = consoleContentState,
+                                showViewPad = viewNavigationVisible,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
                     }
+                    keyboardContent(consoleContentState)
                 }
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
+            }
+        }
 
-            if (controlsExpanded && presentation == ConsoleControlsPresentation.BottomSheet) {
-                ConsoleControlBottomSheet(
-                    onDismiss = { controlsExpanded = false },
-                ) {
-                    controlsContent(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = availableHeight * BOTTOM_SHEET_MAX_HEIGHT_FRACTION),
-                    )
-                }
+        if (controlsExpanded && presentation == ConsoleControlsPresentation.BottomSheet) {
+            val maxSheetContentHeight = if (reserveCompactVideo) {
+                availableHeight - videoAreaHeight - SHEET_DRAG_HANDLE_HEIGHT
+            } else {
+                availableHeight * BOTTOM_SHEET_MAX_HEIGHT_FRACTION
+            }
+            ConsoleControlBottomSheet(onDismiss = { controlsExpanded = false }) {
+                controlsContent(Modifier.fillMaxWidth().heightIn(max = maxSheetContentHeight))
             }
         }
     }
 
-    if (overlay == ConsoleOverlay.VideoSettings) {
+    if (quickOpen && desktop?.enabled == true) {
+        key(currentCoreDestination, sensitiveWorkGeneration) {
+            QuickOpenDialog(
+                tools = desktop,
+                layout = keyboardLayout,
+                onSettings = onDesktopSettingsChange,
+                dismiss = { quickOpen = false },
+            )
+        }
+    }
+    if (applianceControls && overlay == ConsoleOverlay.VideoSettings) {
         VideoSettingsDialog(
             initial = session.videoSettings,
             supportsManualResolution = session.supportsManualResolution,
             appliedTransport = session.streamLabel.displayText(),
+            fallbackDetail = session.lastVideoFallback?.displayText(),
             initialMjpegFrameDetectionEnabled = mjpegFrameDetectionEnabled,
             onDismiss = { overlay = ConsoleOverlay.None },
             onApply = { settings, frameDetectionEnabled ->
-                if (settings != session.videoSettings) coreControls.updateVideo(settings)
+                if (settings != session.videoSettings) features.appliance.updateVideo(settings)
                 if (frameDetectionEnabled != mjpegFrameDetectionEnabled) {
                     onMjpegFrameDetectionEnabledChange(frameDetectionEnabled)
                 }
                 overlay = ConsoleOverlay.None
             },
         )
+    }
+    if (microphone != null && overlay == ConsoleOverlay.MicrophoneShortcuts) {
+        // Keep the editor outside the panel that changes between a sheet and a rail on rotation.
+        key(currentCoreDestination) {
+            MinimalModeShortcutEditor(
+                shortcuts = minimalModeShortcuts,
+                onSave = onMinimalModeShortcutsChange,
+                dismiss = { overlay = ConsoleOverlay.None },
+            )
+        }
     }
     if (overlay == ConsoleOverlay.ScrollSettings) {
         ScrollSettingsDialog(
@@ -1014,7 +1380,7 @@ internal fun ConsoleScreen(
             },
         )
     }
-    if (overlay == ConsoleOverlay.PowerMenu) {
+    if (applianceControls && overlay == ConsoleOverlay.PowerMenu) {
         PowerMenuDialog(
             onDismiss = { overlay = ConsoleOverlay.None },
             onChoose = {
@@ -1029,23 +1395,25 @@ internal fun ConsoleScreen(
             onDismiss = { pendingPowerAction = null },
             onConfirm = {
                 keyboardContextBoundary.invalidate()
-                coreControls.power(request.destination, request.action)
+                features.appliance?.power(request.destination, request.action)
                 pendingPowerAction = null
             },
         )
     }
     if (overlay == ConsoleOverlay.MoreMenu) {
         MoreActionsDialog(
+            applianceControls = applianceControls,
             onDismiss = { overlay = ConsoleOverlay.None },
             onReconnect = {
                 overlay = ConsoleOverlay.None
                 contextualInput.releaseAllInput()
-                coreControls.reconnect()
+                if (session.status == ConsoleMessage.AuthenticationExpired) onReauthenticate()
+                else coreControls.reconnect()
             },
             onResetHid = {
                 overlay = ConsoleOverlay.None
                 contextualInput.releaseAllInput()
-                coreControls.resetHid()
+                features.appliance?.resetHid()
             },
             onDeviceInfo = {
                 overlay = ConsoleOverlay.DeviceInfo
@@ -1071,6 +1439,8 @@ internal fun ConsoleScreen(
                 overlay = ConsoleOverlay.Automation
             },
             picoClawAvailable = picoClawControls != null,
+            picoClawUnsupported =
+                session.capabilities?.get(NanoKvmCapability.PICOCLAW) is NanoKvmCapabilitySupport.Unsupported,
             onPicoClaw = {
                 if (picoClawControls != null) overlay = ConsoleOverlay.PicoClaw
             },
@@ -1096,7 +1466,7 @@ internal fun ConsoleScreen(
             },
         )
     }
-    if (overlay == ConsoleOverlay.DeviceInfo) {
+    if (applianceControls && overlay == ConsoleOverlay.DeviceInfo) {
         DeviceInfoDialog(
             session = session,
             onDismiss = { overlay = ConsoleOverlay.None },
@@ -1123,7 +1493,7 @@ internal fun ConsoleScreen(
             onDismiss = { overlay = ConsoleOverlay.None },
         )
     }
-    if (overlay == ConsoleOverlay.OfflineUpdate) {
+    if (offlineUpdateOwner != null && overlay == ConsoleOverlay.OfflineUpdate) {
         OfflineUpdateGatewayDialog(
             gateway = offlineUpdateGateway,
             onChoosePackage = chooseOfflineUpdateDocument,
@@ -1361,53 +1731,11 @@ private fun OfflineUpdateGatewayDialog(
         onChoosePackage = onChoosePackage,
         onConfirm = gateway::confirmAndStart,
         onCancelUpload = gateway::cancelUpload,
-        onDismiss = onDismiss,
+        onDismiss = {
+            if (gateway.state.value.phase != NanoKvmOfflineUpdatePhase.UPLOADING) onDismiss()
+        },
     )
 }
-
-/** Owns at most one transient document opener and exposes no URI, path, grant, or filename. */
-private class OfflineUpdateDocumentHandoff : AutoCloseable {
-    private var pending: PendingOfflineUpdateDocument? = null
-
-    fun replace(result: NanoKvmOfflineUpdateDocumentSelectionResult) {
-        clear()
-        pending = when (result) {
-            is NanoKvmOfflineUpdateDocumentSelectionResult.Success ->
-                PendingOfflineUpdateDocument.Source(result.source)
-            is NanoKvmOfflineUpdateDocumentSelectionResult.Failure ->
-                PendingOfflineUpdateDocument.Invalid
-        }
-    }
-
-    fun deliverTo(gateway: NanoKvmOfflineUpdateGateway): Boolean {
-        val selection = pending ?: return false
-        pending = null
-        when (selection) {
-            is PendingOfflineUpdateDocument.Source -> gateway.select(selection.source)
-            PendingOfflineUpdateDocument.Invalid -> gateway.rejectDocumentSelection()
-        }
-        return true
-    }
-
-    fun clear() {
-        (pending as? PendingOfflineUpdateDocument.Source)?.source?.close()
-        pending = null
-    }
-
-    override fun close() = clear()
-
-    override fun toString(): String = "OfflineUpdateDocumentHandoff(pending=${pending != null})"
-}
-
-private sealed interface PendingOfflineUpdateDocument {
-    class Source(val source: NanoKvmOfflineUpdateSource) : PendingOfflineUpdateDocument
-    data object Invalid : PendingOfflineUpdateDocument
-}
-
-private data class OfflineUpdatePickerTarget(
-    val profileId: String,
-    val authority: String,
-)
 
 private data class PendingClipboardPaste(
     val confirmation: PasteConfirmationRequest,
@@ -1440,9 +1768,19 @@ private data class ConsoleContentState(
     val pointerCaptureController: PointerCaptureController,
     val fitRequest: Int,
     val scrollSensitivity: Float,
+    val quickZoomPercent: Int,
+    val showPanBarInstructions: Boolean,
+    val microphone: MicrophoneAction?,
+    val speaker: SpeakerAction?,
+    val desktop: DesktopTools?,
     val keyboardVisible: Boolean,
+    val compactTyping: Boolean,
+    val iconOnlyExtraKeys: Boolean,
+    val extraKeysExpanded: Boolean,
+    val onToggleExtraKeys: () -> Unit,
     val keyboardLayout: KeyboardLayout,
     val viewNavigationVisible: Boolean,
+    val quickActionsVisible: Boolean,
     val showQuickActionLabels: Boolean,
     val viewportCommand: ViewportCommand?,
     val immersiveMode: Boolean,
@@ -1460,51 +1798,39 @@ private data class ConsoleContentState(
 )
 
 @Composable
-private fun ConsoleMainContent(state: ConsoleContentState) {
-    Box(Modifier.fillMaxSize()) {
-        ConsoleBody(
-            modifier = Modifier.fillMaxSize(),
-            destinationName = state.destinationName,
-            authority = state.authority,
-            session = state.session,
-            input = state.input,
-            keyboardContextBoundary = state.keyboardContextBoundary,
-            correctionContextKey = state.correctionContextKey,
-            videoSurface = state.videoSurface,
-            pointerMode = state.pointerMode,
-            pointerCaptureController = state.pointerCaptureController,
-            fitRequest = state.fitRequest,
-            scrollSensitivity = state.scrollSensitivity,
-            keyboardVisible = state.keyboardVisible,
-            keyboardLayout = state.keyboardLayout,
-            viewNavigationVisible = state.viewNavigationVisible,
-            showQuickActionLabels = state.showQuickActionLabels,
-            viewportCommand = state.viewportCommand,
-            immersiveMode = state.immersiveMode,
-            onExitImmersive = state.onExitImmersive,
-            onKeyboard = state.onKeyboard,
-            onKeyboardLayoutChange = state.onKeyboardLayoutChange,
-            onClipboard = state.onClipboard,
-            onOpenControls = state.onOpenControls,
-            onHideKeyboard = state.onHideKeyboard,
-            onViewportAction = state.onViewportAction,
-            onCtrlAltDelete = state.onCtrlAltDelete,
-            onRetryConnection = state.onRetryConnection,
-            onStopReconnect = state.onStopReconnect,
-            onDisconnect = state.onDisconnect,
-        )
-        if (!state.viewNavigationVisible) {
-            ConsoleQuickActions(
-                session = state.session,
-                keyboardVisible = state.keyboardVisible,
-                showLabels = state.showQuickActionLabels,
-                onKeyboard = state.onKeyboard,
-                onClipboard = state.onClipboard,
-                onOpenControls = state.onOpenControls,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 8.dp),
-            )
-        }
-    }
+private fun ConsoleMainContent(
+    state: ConsoleContentState,
+    keyboard: @Composable () -> Unit,
+) {
+    ConsoleBody(
+        modifier = Modifier.fillMaxSize(),
+        destinationName = state.destinationName,
+        authority = state.authority,
+        session = state.session,
+        input = state.input,
+        videoSurface = state.videoSurface,
+        pointerMode = state.pointerMode,
+        pointerCaptureController = state.pointerCaptureController,
+        fitRequest = state.fitRequest,
+        scrollSensitivity = state.scrollSensitivity,
+        quickZoomPercent = state.quickZoomPercent,
+        showPanBarInstructions = state.showPanBarInstructions,
+        microphone = state.microphone,
+        desktop = state.desktop,
+        keyboardVisible = state.keyboardVisible,
+        compactTyping = state.compactTyping,
+        extraKeysExpanded = state.extraKeysExpanded,
+        viewNavigationVisible = state.viewNavigationVisible,
+        quickActionsVisible = state.quickActionsVisible,
+        shortcutBar = { ConsoleShortcutBar(state) },
+        shortcutKeys = { ConsoleShortcutKeys(state.session, state.keyboardContextBoundary) },
+        viewportCommand = state.viewportCommand,
+        onOpenControls = state.onOpenControls,
+        onRetryConnection = state.onRetryConnection,
+        onStopReconnect = state.onStopReconnect,
+        onDisconnect = state.onDisconnect,
+        keyboard = keyboard,
+    )
 }
 
 @Composable
@@ -1514,65 +1840,104 @@ private fun ConsoleBody(
     authority: String,
     session: BackendSession,
     input: RemoteInputSink,
-    keyboardContextBoundary: KeyboardContextBoundary,
-    correctionContextKey: KeyboardCorrectionContextKey,
     videoSurface: VideoSurfaceSink,
     pointerMode: PointerMode,
     pointerCaptureController: PointerCaptureController,
     fitRequest: Int,
     scrollSensitivity: Float,
+    quickZoomPercent: Int,
+    showPanBarInstructions: Boolean,
+    microphone: MicrophoneAction?,
+    desktop: DesktopTools?,
     keyboardVisible: Boolean,
-    keyboardLayout: KeyboardLayout,
+    compactTyping: Boolean,
+    extraKeysExpanded: Boolean,
     viewNavigationVisible: Boolean,
-    showQuickActionLabels: Boolean,
+    quickActionsVisible: Boolean,
+    shortcutBar: @Composable () -> Unit,
+    shortcutKeys: @Composable () -> Unit,
     viewportCommand: ViewportCommand?,
-    immersiveMode: Boolean,
-    onExitImmersive: () -> Unit,
-    onKeyboard: () -> Unit,
-    onKeyboardLayoutChange: (KeyboardLayout) -> Unit,
-    onClipboard: () -> Unit,
     onOpenControls: () -> Unit,
-    onHideKeyboard: () -> Unit,
-    onViewportAction: (ViewportAction) -> Unit,
-    onCtrlAltDelete: () -> Unit,
     onRetryConnection: () -> Unit,
     onStopReconnect: () -> Unit,
     onDisconnect: () -> Unit,
+    keyboard: @Composable () -> Unit,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
-    Column(modifier) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+    val compactKeysClosed = compactTyping && !extraKeysExpanded
+    ViewportWithKeyboard(modifier, keyboardVisible, compactKeysClosed, keyboard) {
+        Box(Modifier.fillMaxSize()) {
+            var preview by remember(session.sessionGeneration, session.videoSurfaceGeneration) {
+                mutableStateOf<DesktopChoice?>(null)
+            }
+            val touch = Modifier.desktopTouch(
+                // Minimal mode owns pinch-to-zoom and two-finger holds on the whole view.
+                desktop.takeIf { quickActionsVisible },
+                session.sessionGeneration,
+                session.videoSurfaceGeneration,
+            ) { preview = it }
             RemoteViewport(
+                desktopTouch = touch,
                 input = input,
                 videoSurface = videoSurface,
                 remoteWidth = session.remoteWidth,
                 remoteHeight = session.remoteHeight,
                 inputGeneration = session.sessionGeneration,
+                inputEnabled = session.connection.isSessionUsable,
+                minimalTrackpadIndicator = if (microphone?.minimal == true) {
+                    { MinimalMicrophoneIndicator(microphone) }
+                } else null,
                 videoSurfaceGeneration = session.videoSurfaceGeneration,
                 pointerMode = pointerMode,
                 pointerCaptureController = pointerCaptureController,
                 fitRequest = fitRequest,
                 scrollSensitivity = scrollSensitivity,
+                quickZoomPercent = quickZoomPercent,
+                showPanBarInstructions = showPanBarInstructions,
                 viewNavigationVisible = viewNavigationVisible,
                 keyboardVisible = keyboardVisible,
                 viewportCommand = viewportCommand,
+                navigationSignal = microphone?.meter?.let { meter ->
+                    @Composable { MicrophoneWaveform(meter, Modifier.fillMaxWidth().height(42.dp)) }
+                },
+                expandedNavigationAction = {
+                    if (quickActionsVisible) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            shortcutKeys()
+                            if (microphone != null) MicrophoneShortcut(microphone, showLabel = false)
+                        }
+                    }
+                },
                 navigationActions = {
-                    ConsoleQuickActions(
-                        session = session,
-                        keyboardVisible = keyboardVisible,
-                        showLabels = showQuickActionLabels,
-                        onKeyboard = onKeyboard,
-                        onClipboard = onClipboard,
-                        onOpenControls = onOpenControls,
-                    )
+                    if (quickActionsVisible) shortcutBar()
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+            val selection = preview
+            if (selection != null && desktop != null) {
+                PinchPreview(selection, desktop.settings, Modifier.align(Alignment.Center))
+            }
+            if (quickActionsVisible && !compactTyping && !viewNavigationVisible && session.connection.isSessionUsable) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    microphone?.meter?.let { meter ->
+                        MicrophoneWaveform(meter, Modifier.microphoneGlass().padding(10.dp, 5.dp).size(144.dp, 24.dp))
+                    }
+                    shortcutBar()
+                }
+            }
             if (!session.connection.isSessionUsable) {
                 Card(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(24.dp)
+                        .padding(12.dp)
+                        .widthIn(max = 560.dp)
                         .testTag("console-transient-status")
                         .semantics { liveRegion = LiveRegionMode.Polite },
                     colors = CardDefaults.cardColors(
@@ -1581,11 +1946,28 @@ private fun ConsoleBody(
                     ),
                 ) {
                     Column(
-                        modifier = Modifier.padding(18.dp),
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text(connectionLabel(session.connection), style = MaterialTheme.typography.titleMedium)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (session.connection == ConnectionState.Reconnecting) {
+                                ConnectionPulse(
+                                    modifier = Modifier.testTag("reconnect-pulse"),
+                                    accent = consoleColors.warning,
+                                )
+                            }
+                            Text(
+                                connectionLabel(session.connection),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        }
                         Text(
                             stringResource(
                                 R.string.console_confirm_host_target,
@@ -1595,46 +1977,24 @@ private fun ConsoleBody(
                             color = consoleColors.onSurfaceMuted,
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        Text(
-                            session.status?.displayText()
-                                ?: stringResource(R.string.console_waiting_for_video),
-                            color = consoleColors.onSurfaceMuted,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        if (
-                            session.connection == ConnectionState.Reconnecting &&
-                            session.reconnectAttempt != null &&
-                            session.reconnectMaximumAttempts != null
-                        ) {
-                            Text(
-                                stringResource(
-                                    R.string.console_reconnect_progress,
-                                    session.reconnectAttempt,
-                                    session.reconnectMaximumAttempts,
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            session.nextReconnectDelayMillis?.let { delayMillis ->
-                                val seconds = ((delayMillis + 999L) / 1_000L)
-                                    .coerceAtLeast(1L)
-                                    .coerceAtMost(Int.MAX_VALUE.toLong())
-                                    .toInt()
-                                Text(
-                                    stringResource(
-                                        R.string.console_reconnect_delay,
-                                        pluralStringResource(
-                                            R.plurals.console_message_reconnect_delay,
-                                            seconds,
-                                            seconds,
-                                        ),
-                                    ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
+                        val reason = when {
+                            session.status != null && session.status != ConsoleMessage.ConnectedToNanoKvm ->
+                                session.status.displayText()
+                            session.connection == ConnectionState.Connecting ->
+                                stringResource(R.string.console_waiting_for_video)
+                            else -> null
                         }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        if (reason != null) {
+                            Text(
+                                reason,
+                                color = consoleColors.onSurfaceMuted,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             when (session.connection) {
                                 ConnectionState.Reconnecting -> OutlinedButton(
@@ -1648,86 +2008,314 @@ private fun ConsoleBody(
                                 }
                                 ConnectionState.Failed,
                                 ConnectionState.Disconnected,
-                                -> OutlinedButton(
+                                -> Button(
                                     onClick = onRetryConnection,
                                     modifier = Modifier.testTag("retry-connection-action"),
-                                    colors = ButtonDefaults.outlinedButtonColors(
-                                        contentColor = consoleColors.onSurface,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = consoleColors.active,
+                                        contentColor = consoleColors.onActive,
                                     ),
                                 ) {
-                                    Text(stringResource(R.string.console_retry))
+                                    Text(
+                                        stringResource(
+                                            if (session.status == ConsoleMessage.AuthenticationExpired) {
+                                                R.string.console_sign_in_again
+                                            } else {
+                                                R.string.console_retry
+                                            },
+                                        ),
+                                    )
                                 }
                                 ConnectionState.Connecting,
                                 ConnectionState.Connected,
                                 ConnectionState.Degraded,
                                 -> Unit
                             }
-                            Button(
+                            OutlinedButton(
                                 onClick = onDisconnect,
                                 modifier = Modifier.testTag("transient-disconnect-action"),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = consoleColors.active,
-                                    contentColor = consoleColors.onActive,
-                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = consoleColors.onSurface),
                             ) {
                                 Text(stringResource(R.string.console_disconnect))
+                            }
+                            if (quickActionsVisible) {
+                                IconButton(
+                                    onClick = onOpenControls,
+                                    modifier = Modifier.testTag("console-controls-action"),
+                                ) {
+                                    Icon(Icons.Default.Settings, stringResource(R.string.console_open_controls))
+                                }
                             }
                         }
                     }
                 }
             }
-            if (session.connection == ConnectionState.Degraded) {
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(8.dp)
-                        .testTag("console-degraded-status")
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                    color = consoleColors.controlSurfaceElevated,
-                    contentColor = consoleColors.warning,
-                    shape = MaterialTheme.shapes.large,
-                    shadowElevation = 4.dp,
-                ) {
-                    Text(
-                        listOfNotNull(
-                            connectionLabel(ConnectionState.Degraded),
-                            session.streamLabel.displayText(),
-                            session.status?.displayText(),
-                        ).joinToString(stringResource(R.string.console_status_separator)),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
+            if (session.connection.isSessionUsable && !compactTyping && microphone?.minimal != true) Column(
+                modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val degraded = session.connection == ConnectionState.Degraded
+                if (degraded || session.status is ConsoleMessage.ConnectingVideo) {
+                    Surface(
+                        color = consoleColors.controlSurfaceElevated,
+                        contentColor = if (degraded) consoleColors.warning else consoleColors.onSurface,
+                        shape = MaterialTheme.shapes.large,
+                        shadowElevation = 4.dp,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            PoliteStatus(
+                                Modifier.testTag(
+                                    if (degraded) "console-degraded-status" else "console-video-starting",
+                                ),
+                            ) {
+                                Text(
+                                    when (val status = session.status) {
+                                        is ConsoleMessage.VideoFallback -> status.progressText()
+                                        null -> connectionLabel(ConnectionState.Degraded)
+                                        else -> status.displayText()
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                            if (session.status is ConsoleMessage.VideoFailed ||
+                                session.status is ConsoleMessage.VideoFallback
+                            ) {
+                                TextButton(onClick = onRetryConnection) {
+                                    Text(stringResource(R.string.console_reconnect_stream))
+                                }
+                            }
+                        }
+                    }
+                }
+                val feedback = session.lastActionFeedback
+                if (feedback != null && feedback.content != ConsoleMessage.VideoSettingsApplied) {
+                    val feedbackGeneration = if (feedback.content is ConsoleMessage.AdministrationReconnectResult) {
+                        0L
+                    } else {
+                        session.sessionGeneration
+                    }
+                    var dismissed by remember(authority, feedbackGeneration, feedback) { mutableStateOf(false) }
+                    if (!dismissed) {
+                        key(authority, session.sessionGeneration, feedback.revision) {
+                            Surface(
+                                color = consoleColors.controlSurfaceElevated,
+                                contentColor = consoleColors.onSurface,
+                                shape = MaterialTheme.shapes.large,
+                                shadowElevation = 4.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 12.dp, end = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    PoliteStatus(
+                                        Modifier.weight(1f, fill = false)
+                                            .testTag("console-action-feedback"),
+                                    ) {
+                                        Text(feedback.content.displayText())
+                                    }
+                                    IconButton(onClick = { dismissed = true }) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = stringResource(R.string.console_dismiss_feedback),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
-        ConsoleKeyboard(
-            input = input,
-            contextBoundary = keyboardContextBoundary,
-            correctionContextKey = correctionContextKey,
-            visible = keyboardVisible,
-            releaseGeneration = session.inputReleaseGeneration,
-            interceptLocalEscape = immersiveMode,
-            onLocalEscape = onExitImmersive,
-            layout = keyboardLayout,
-            onLayoutChange = onKeyboardLayoutChange,
-            onClose = onHideKeyboard,
-            onCtrlAltDelete = onCtrlAltDelete,
-            onViewportAction = onViewportAction,
-            modifier = Modifier.testTag("keyboard-accessory"),
-        )
+    }
+}
+
+/**
+ * Measure the accessory first. Keep the native text editor and TextureView in the same
+ * composition slots as IME insets change. Moving the editor would detach it and hide the IME.
+ */
+@Composable
+private fun ViewportWithKeyboard(
+    modifier: Modifier,
+    keyboardVisible: Boolean,
+    compactKeysClosed: Boolean,
+    keyboard: @Composable () -> Unit,
+    viewport: @Composable () -> Unit,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            viewport()
+            Box { keyboard() }
+        },
+    ) { children, constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val inset = 4.dp.roundToPx()
+        val keysWidth = if (compactKeysClosed) (width - 2 * inset).coerceAtLeast(0) else width
+        val keys = children[1].measure(Constraints(maxWidth = keysWidth, maxHeight = height))
+        val previewHeight = if (!keyboardVisible || compactKeysClosed) height else height - keys.height
+        val preview = children[0].measure(Constraints.fixed(width, previewHeight))
+        layout(width, height) {
+            preview.placeRelative(0, 0)
+            if (compactKeysClosed) {
+                keys.placeRelative(inset, (height - keys.height) / 2)
+            } else {
+                keys.placeRelative(0, height - keys.height)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleKeyboardContent(state: ConsoleContentState) {
+    // Keep the IME host in the same composition slot. In a short landscape window
+    // only the secondary utilities scroll. The three keys and Stop remain pinned.
+    val compact = state.compactTyping
+    val closed = compact && !state.extraKeysExpanded
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+    ) {
+        val accessory = if (closed) {
+            Modifier.widthIn(max = if (state.iconOnlyExtraKeys) 48.dp else 160.dp)
+        } else {
+            Modifier.weight(1f)
+        }
+        Box(accessory) { KeyboardAccessory(state) }
+        if (compact) {
+            ConsoleShortcutKeys(state.session, state.keyboardContextBoundary)
+            if (closed && state.quickActionsVisible) {
+                // Use the letterbox margins on either side of a landscape preview.
+                BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    val mic = state.microphone
+                    val forTools = maxWidth - if (mic == null) 0.dp else 52.dp
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (mic != null) CompactMicrophone(mic, showSignal = forTools >= 504.dp)
+                        ConsoleQuickActions(
+                            state = state,
+                            showLabels = false,
+                            showClipboard = forTools >= 144.dp || state.session.pasteProgress != null,
+                            microphoneShortcut = null,
+                            speakerShortcut = state.speaker?.takeIf { forTools >= 192.dp },
+                            modifier = Modifier.weight(1f, fill = false).horizontalScroll(rememberScrollState()),
+                        )
+                    }
+                }
+            } else if (state.microphone != null) {
+                CompactMicrophone(state.microphone, showSignal = false)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactMicrophone(mic: MicrophoneAction, showSignal: Boolean) {
+    if (showSignal && mic.meter != null) {
+        MicrophoneControl(mic, expanded = false)
+    } else {
+        Surface(shape = CircleShape, color = LocalConsoleColorScheme.current.controlSurfaceElevated) {
+            MicrophoneShortcut(mic, showLabel = false)
+        }
+    }
+}
+
+@Composable
+private fun KeyboardAccessory(state: ConsoleContentState) {
+    ConsoleKeyboard(
+        input = state.input,
+        contextBoundary = state.keyboardContextBoundary,
+        correctionContextKey = state.correctionContextKey,
+        visible = state.keyboardVisible,
+        compact = state.compactTyping,
+        expanded = state.extraKeysExpanded,
+        iconOnlyExtraKeys = state.iconOnlyExtraKeys,
+        onToggleExtraKeys = state.onToggleExtraKeys,
+        releaseGeneration = state.session.inputReleaseGeneration,
+        interceptLocalEscape = state.immersiveMode,
+        onLocalEscape = state.onExitImmersive,
+        layout = state.keyboardLayout,
+        onLayoutChange = state.onKeyboardLayoutChange,
+        onClose = state.onHideKeyboard,
+        onCtrlAltDelete = state.onCtrlAltDelete,
+        onViewportAction = state.onViewportAction,
+        modifier = Modifier.testTag("keyboard-accessory"),
+    )
+}
+
+@Composable
+private fun TabletopQuickControls(
+    state: ConsoleContentState,
+    showViewPad: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    FlowRow(
+        modifier = modifier.padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        ConsoleShortcutBar(state)
+        if (showViewPad) {
+            RemoteScrollPad(
+                inputGeneration = state.session.sessionGeneration,
+                input = state.input,
+                sensitivity = state.scrollSensitivity,
+                modifier = Modifier.size(48.dp),
+            )
+            IconButton(onClick = { state.onViewportAction(ViewportAction.Fit) }) {
+                Icon(Icons.Default.FitScreen, stringResource(R.string.console_fit_remote_view))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleShortcutBar(state: ConsoleContentState) {
+    BoxWithConstraints(Modifier.widthIn(max = 840.dp).padding(horizontal = 4.dp).testTag("console-shortcuts")) {
+        val mic = state.microphone
+        val labels = state.showQuickActionLabels && maxWidth >= (if (state.speaker == null) 560.dp else 640.dp)
+        val split = !labels && maxWidth >= 560.dp
+        // Keep 48 dp targets. Clipboard is also in Controls on the narrowest phones.
+        val gap = 8.dp
+        val usable = maxWidth - gap - 2.dp // Leave room for pixel rounding across the buttons.
+        val existingTools = if (mic == null) 3 else 4
+        // Keep clipboard and the three physical-key shortcuts in place on narrow phones.
+        val speaker = state.speaker?.takeIf { usable >= 48.dp * (3 + existingTools + 1) }
+        val tools = existingTools + if (speaker == null) 0 else 1
+        val clipboard = usable >= 48.dp * (3 + tools) || state.session.pasteProgress != null
+        val toolsWidth = 48.dp * (if (clipboard) tools else tools - 1)
+        val keyWidth = ((usable - toolsWidth) / 3).coerceIn(48.dp, 64.dp)
+        FlowRow(
+            modifier = if (split) Modifier.fillMaxWidth() else Modifier,
+            horizontalArrangement = if (split) Arrangement.SpaceBetween
+                else Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            ConsoleShortcutKeys(state.session, state.keyboardContextBoundary, keyWidth)
+            ConsoleQuickActions(state, labels, clipboard, mic, speaker)
+        }
     }
 }
 
 @Composable
 private fun ConsoleQuickActions(
-    session: BackendSession,
-    keyboardVisible: Boolean,
+    state: ConsoleContentState,
     showLabels: Boolean,
-    onKeyboard: () -> Unit,
-    onClipboard: () -> Unit,
-    onOpenControls: () -> Unit,
+    showClipboard: Boolean,
+    microphoneShortcut: MicrophoneAction?,
+    speakerShortcut: SpeakerAction?,
     modifier: Modifier = Modifier,
 ) {
+    val session = state.session
+    val keyboardVisible = state.keyboardVisible
     val consoleColors = LocalConsoleColorScheme.current
     val keyboardActionDescription = stringResource(
         if (keyboardVisible) R.string.console_hide_keyboard else R.string.console_show_keyboard,
@@ -1736,6 +2324,16 @@ private fun ConsoleQuickActions(
         if (keyboardVisible) R.string.console_keyboard_visible else R.string.console_keyboard_hidden,
     )
     val pasteProgress = session.pasteProgress
+    val clipboardProgress = pasteProgress?.takeIf { it.totalKeystrokes > 0 }?.let { progress ->
+        val fraction = progress.sentKeystrokes.toFloat() / progress.totalKeystrokes
+        if (progress.phase == RemotePastePhase.Cancelling) {
+            rememberUpdatedState(fraction)
+        } else {
+            key(progress.operationToken) {
+                animateFloatAsState(fraction, animationSpec = tween(160), label = "clipboard send")
+            }
+        }
+    }
     val clipboardActionDescription = if (pasteProgress == null) {
         stringResource(R.string.console_type_phone_clipboard)
     } else {
@@ -1760,80 +2358,77 @@ private fun ConsoleQuickActions(
     val statusDescription = listOf(connectionStatus, sessionSummary)
         .filter(String::isNotBlank)
         .joinToString(stringResource(R.string.console_status_separator))
-    val useLargeTextLayout = LocalDensity.current.fontScale >= LARGE_TEXT_LAYOUT_FONT_SCALE
-    val actionItems: @Composable () -> Unit = {
-        ConsoleQuickAction(
-            icon = Icons.Default.Keyboard,
-            visibleLabel = keyboardLabel.takeIf { showLabels },
-            actionDescription = keyboardActionDescription,
-            state = keyboardStateDescription,
-            selected = keyboardVisible,
-            onClick = onKeyboard,
-            tag = "console-keyboard-action",
-        )
-        ConsoleQuickAction(
-            icon = if (pasteProgress == null) {
-                Icons.Default.ContentPaste
-            } else {
-                Icons.Default.Close
-            },
-            visibleLabel = clipboardLabel.takeIf { showLabels },
-            actionDescription = clipboardActionDescription,
-            enabled = pasteProgress != null || session.connection.isSessionUsable,
-            selected = pasteProgress != null,
-            onClick = onClipboard,
-            tag = "console-clipboard-action",
-        )
-        ConsoleQuickAction(
-            icon = Icons.Default.Settings,
-            visibleLabel = controlsLabel.takeIf { showLabels },
-            actionDescription = openControlsDescription,
-            state = statusDescription,
-            onClick = onOpenControls,
-            tag = "console-controls-action",
-            statusIcon = sessionStatusIcon(session.connection),
-            statusColor = sessionStatusColor(session),
-        )
-    }
-    if (!showLabels) {
-        Box(modifier.testTag("console-quick-actions")) {
-            Row(
-                modifier = Modifier.testTag("console-quick-actions-icons"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                actionItems()
-            }
-        }
-        return
-    }
     Surface(
         modifier = modifier.testTag("console-quick-actions"),
-        shape = MaterialTheme.shapes.large,
-        color = consoleColors.controlSurfaceElevated,
+        shape = CircleShape,
+        color = consoleColors.controlSurface,
         contentColor = consoleColors.onSurface,
-        tonalElevation = 0.dp,
+        border = BorderStroke(1.dp, consoleColors.outline),
         shadowElevation = 4.dp,
     ) {
-        if (useLargeTextLayout) {
-            Column(
-                modifier = Modifier
-                    .padding(4.dp)
-                    .testTag("console-quick-actions-labelled"),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                actionItems()
+        Row(
+            modifier = Modifier.testTag(
+                if (showLabels) "console-quick-actions-labelled" else "console-quick-actions-icons"
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (microphoneShortcut != null) MicrophoneShortcut(microphoneShortcut, showLabel = showLabels)
+            if (speakerShortcut != null) {
+                ConsoleQuickAction(
+                    icon = speakerShortcut.icon,
+                    visibleLabel = stringResource(R.string.speaker_short).takeIf { showLabels },
+                    actionDescription = stringResource(when (speakerShortcut.state) {
+                        SpeakerState.Connecting -> R.string.speaker_cancel
+                        SpeakerState.Waiting, SpeakerState.Playing -> R.string.speaker_stop
+                        else -> R.string.speaker_start
+                    }),
+                    state = speakerShortcut.description.takeIf { speakerShortcut.state.active },
+                    enabled = speakerShortcut.enabled,
+                    selected = speakerShortcut.state.active,
+                    onClick = speakerShortcut.onClick,
+                    tag = "console-speaker-action",
+                )
             }
-        } else {
-            Row(
-                modifier = Modifier
-                    .padding(4.dp)
-                    .testTag("console-quick-actions-labelled"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                actionItems()
+            ConsoleQuickAction(
+                icon = Icons.Default.Keyboard,
+                visibleLabel = keyboardLabel.takeIf { showLabels },
+                actionDescription = keyboardActionDescription,
+                state = keyboardStateDescription,
+                selected = keyboardVisible,
+                onClick = state.onKeyboard,
+                tag = "console-keyboard-action",
+                modifier = Modifier.quickOpenOnHold(state.desktop, session.sessionGeneration),
+            )
+            if (showClipboard) {
+                ClipboardGestures(
+                    state.desktop.takeIf { pasteProgress == null },
+                    state.correctionContextKey,
+                    session.videoSurfaceGeneration,
+                    movableToolbar = state.viewNavigationVisible,
+                ) { gestures ->
+                    ConsoleQuickAction(
+                        icon = if (pasteProgress == null) Icons.Default.ContentPaste else Icons.Default.Close,
+                        visibleLabel = clipboardLabel.takeIf { showLabels },
+                        actionDescription = clipboardActionDescription,
+                        enabled = pasteProgress != null || session.connection.isSessionUsable,
+                        selected = pasteProgress != null,
+                        progress = clipboardProgress?.let { progress -> { progress.value } },
+                        onClick = state.onClipboard,
+                        tag = "console-clipboard-action",
+                        modifier = gestures,
+                    )
+                }
             }
+            ConsoleQuickAction(
+                icon = Icons.Default.Settings,
+                visibleLabel = controlsLabel.takeIf { showLabels },
+                actionDescription = openControlsDescription,
+                state = statusDescription,
+                onClick = state.onOpenControls,
+                tag = "console-controls-action",
+                statusIcon = sessionStatusIcon(session.connection),
+                statusColor = sessionStatusColor(session),
+            )
         }
     }
 }
@@ -1845,14 +2440,16 @@ private fun ConsoleQuickAction(
     actionDescription: String,
     onClick: () -> Unit,
     tag: String,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     selected: Boolean = false,
     state: String? = null,
     statusIcon: ImageVector? = null,
     statusColor: Color = Color.Unspecified,
+    progress: (() -> Float)? = null,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
-    val actionModifier = Modifier
+    val actionModifier = modifier
         .semantics(mergeDescendants = true) {
             contentDescription = actionDescription
             state?.let { stateDescription = it }
@@ -1865,16 +2462,14 @@ private fun ConsoleQuickAction(
             modifier = actionModifier.size(48.dp),
         ) {
             Surface(
-                modifier = Modifier.size(38.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = consoleColors.controlSurfaceElevated.copy(alpha = 0.96f),
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = if (selected) consoleColors.active.copy(alpha = 0.12f) else Color.Transparent,
                 contentColor = when {
                     !enabled -> consoleColors.onSurfaceMuted
                     selected -> consoleColors.active
                     else -> consoleColors.onSurface
                 },
-                tonalElevation = 0.dp,
-                shadowElevation = 4.dp,
             ) {
                 ConsoleQuickActionIcon(
                     icon = icon,
@@ -1882,6 +2477,7 @@ private fun ConsoleQuickAction(
                     statusColor = statusColor,
                     statusIconInset = 4.dp,
                     modifier = Modifier.fillMaxSize(),
+                    progress = progress,
                 )
             }
         }
@@ -1907,6 +2503,7 @@ private fun ConsoleQuickAction(
                 icon = icon,
                 statusIcon = statusIcon,
                 statusColor = statusColor,
+                progress = progress,
             )
             Text(
                 visibleLabel,
@@ -1924,12 +2521,27 @@ private fun ConsoleQuickActionIcon(
     statusColor: Color,
     modifier: Modifier = Modifier,
     statusIconInset: Dp = 0.dp,
+    progress: (() -> Float)?,
 ) {
-    Box(modifier, contentAlignment = Alignment.Center) {
+    Box(modifier.size(32.dp), contentAlignment = Alignment.Center) {
+        if (progress != null) {
+            val colors = LocalConsoleColorScheme.current
+            CircularProgressIndicator(
+                progress = progress,
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("clipboard-send-progress")
+                    .clearAndSetSemantics {},
+                color = colors.active,
+                trackColor = colors.outline,
+                strokeWidth = 2.dp,
+                gapSize = 0.dp,
+            )
+        }
         Icon(
             icon,
             contentDescription = null,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(22.dp),
         )
         if (statusIcon != null) {
             Icon(
@@ -1957,8 +2569,15 @@ private fun ClipboardPasteDialog(
     onConfirm: (ClipboardPayload) -> Unit,
 ) {
     // Clipboard text is deliberately never saveable or retained beyond this exact request.
-    var payload by remember(request) { mutableStateOf(request.payload) }
+    var draft by remember(request) { mutableStateOf(request.payload) }
     var editTooLarge by remember(request) { mutableStateOf(false) }
+    var browserAddress by remember(request, draft, editTooLarge) { mutableStateOf<ClipboardPayload?>(null) }
+    val payload = browserAddress ?: draft
+    val useBrowser = browserAddress != null
+    val issue = remember(payload, keyboardLayout) { payload.typingIssue(keyboardLayout.toProtocolLayout()) }
+    val offerBrowser = remember(payload, issue, editTooLarge) {
+        issue != null && !editTooLarge && payload.canUseBrowser()
+    }
     val focusManager = LocalFocusManager.current
     val softwareKeyboard = LocalSoftwareKeyboardController.current
     val dismissEditor = {
@@ -1969,10 +2588,14 @@ private fun ClipboardPasteDialog(
     val previewHidden = payload.isSensitive && !revealSensitive
     AlertDialog(
         onDismissRequest = dismissEditor,
-        title = { Text(stringResource(R.string.console_clipboard_preview_title)) },
+        title = {
+            val title = if (useBrowser) R.string.console_clipboard_browser_title
+                else R.string.console_clipboard_preview_title
+            Text(stringResource(title))
+        },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
+                modifier = Modifier.verticalScroll(remember(request, useBrowser) { ScrollState(0) }),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
@@ -1983,46 +2606,91 @@ private fun ClipboardPasteDialog(
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                Text(
-                    stringResource(
-                        R.string.console_clipboard_size,
-                        pluralStringResource(
-                            R.plurals.console_clipboard_character_count,
-                            payload.characterCount,
-                            payload.characterCount,
-                        ),
-                        pluralStringResource(
-                            R.plurals.console_clipboard_utf8_byte_count,
-                            payload.utf8ByteCount,
-                            payload.utf8ByteCount,
-                        ),
-                        pluralStringResource(
-                            R.plurals.console_clipboard_chunk_count,
-                            payload.chunkCount,
-                            payload.chunkCount,
-                        ),
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
+                val characterCount = pluralStringResource(
+                    R.plurals.console_clipboard_character_count,
+                    payload.characterCount,
+                    payload.characterCount,
                 )
-                Text(
-                    stringResource(
-                        R.string.console_clipboard_keyboard_layout,
+                val transferDetails = payload.chunkCount > 1 || useBrowser
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.Start),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
                         stringResource(
-                            if (keyboardLayout == KeyboardLayout.Us) {
-                                R.string.console_keyboard_layout_us
-                            } else {
-                                R.string.console_keyboard_layout_uk
-                            },
+                            R.string.console_clipboard_keyboard_layout,
+                            stringResource(
+                                if (keyboardLayout == KeyboardLayout.Us) {
+                                    R.string.console_keyboard_layout_us
+                                } else {
+                                    R.string.console_keyboard_layout_uk
+                                },
+                            ),
                         ),
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-                if (previewHidden) {
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    if (!transferDetails) {
+                        Text(
+                            characterCount,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (transferDetails) {
+                    Text(
+                        stringResource(
+                            R.string.console_clipboard_size,
+                            characterCount,
+                            pluralStringResource(
+                                R.plurals.console_clipboard_utf8_byte_count,
+                                payload.utf8ByteCount,
+                                payload.utf8ByteCount,
+                            ),
+                            pluralStringResource(
+                                R.plurals.console_clipboard_chunk_count,
+                                payload.chunkCount,
+                                payload.chunkCount,
+                            ),
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+                if (useBrowser) {
+                    Text(
+                        stringResource(R.string.console_clipboard_browser_steps),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        stringResource(R.string.console_clipboard_browser_privacy),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = payload.text,
+                        onValueChange = {},
+                        readOnly = true,
+                        label = { Text(stringResource(R.string.console_clipboard_browser_address)) },
+                        modifier = Modifier.fillMaxWidth().testTag("clipboard-browser-address"),
+                        maxLines = 4,
+                    )
+                    TextButton(onClick = { browserAddress = null }) {
+                        Text(stringResource(R.string.console_clipboard_back_to_text))
+                    }
+                } else if (previewHidden) {
                     Text(
                         text = stringResource(R.string.console_clipboard_sensitive_hidden),
                         modifier = Modifier.padding(12.dp),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (issue != null) {
+                        Text(
+                            stringResource(R.string.console_clipboard_unsupported_hidden),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 } else {
                     OutlinedTextField(
                         value = payload.text,
@@ -2037,8 +2705,8 @@ private fun ClipboardPasteDialog(
                                     // An IME may echo the retained value after a rejected edit.
                                     // Only changed, valid text resolves that rejection; an echo
                                     // must not silently authorize sending the stale draft.
-                                    if (analysis.payload.text != payload.text) {
-                                        payload = analysis.payload
+                                    if (analysis.payload.text != draft.text) {
+                                        draft = analysis.payload
                                         editTooLarge = false
                                     }
                                 }
@@ -2049,24 +2717,39 @@ private fun ClipboardPasteDialog(
                         label = { Text(stringResource(R.string.console_clipboard_edit_label)) },
                         supportingText = {
                             Text(
-                                if (editTooLarge) {
-                                    stringResource(
+                                when {
+                                    editTooLarge -> stringResource(
                                         R.string.console_clipboard_edit_too_long,
                                         ClipboardPayloadAnalyzer.MAX_RETAINED_PASTE_BYTES,
                                     )
-                                } else {
-                                    stringResource(R.string.console_clipboard_edit_hint)
+                                    issue != null -> pluralStringResource(
+                                        R.plurals.console_clipboard_unsupported,
+                                        issue.count,
+                                        issue.count,
+                                        issue.firstCode,
+                                        issue.firstPosition,
+                                    )
+                                    else -> stringResource(R.string.console_clipboard_edit_hint)
                                 },
                             )
                         },
-                        isError = editTooLarge,
+                        isError = editTooLarge || issue != null,
                         keyboardOptions = KeyboardOptions(
                             autoCorrectEnabled = false,
-                            keyboardType = KeyboardType.Password,
+                            keyboardType = if (payload.isSensitive) KeyboardType.Password else KeyboardType.Text,
                         ),
-                        minLines = 3,
+                        minLines = 2,
                         maxLines = 6,
                     )
+                    if (offerBrowser) {
+                        OutlinedButton(onClick = {
+                            focusManager.clearFocus()
+                            softwareKeyboard?.hide()
+                            browserAddress = draft.browserTextAddress()
+                        }) {
+                            Text(stringResource(R.string.console_clipboard_use_browser))
+                        }
+                    }
                 }
                 if (payload.isSensitive) {
                     OutlinedButton(onClick = {
@@ -2101,11 +2784,13 @@ private fun ClipboardPasteDialog(
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                Text(
-                    stringResource(R.string.console_clipboard_hid_explanation),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!useBrowser && (payload.chunkCount > 1 || previewHidden)) {
+                    Text(
+                        stringResource(R.string.console_clipboard_hid_explanation),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         dismissButton = {
@@ -2118,10 +2803,12 @@ private fun ClipboardPasteDialog(
                     softwareKeyboard?.hide()
                     onConfirm(payload)
                 },
-                enabled = payload.text.isNotEmpty() && !editTooLarge,
+                enabled = payload.text.isNotEmpty() && !editTooLarge && issue == null,
                 modifier = Modifier.testTag("clipboard-confirm"),
             ) {
-                Text(stringResource(R.string.console_clipboard_type_remote))
+                val label = if (useBrowser) R.string.console_clipboard_send_address
+                    else R.string.console_clipboard_type_remote
+                Text(stringResource(label))
             }
         },
     )
@@ -2140,8 +2827,9 @@ private fun ConsoleControlSideSurface(
     content: @Composable () -> Unit,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
+    val title = stringResource(R.string.console_quick_controls)
     Surface(
-        modifier = modifier.testTag("console-control-sheet"),
+        modifier = modifier.testTag("console-control-sheet").semantics { paneTitle = title },
         color = consoleColors.controlSurfaceElevated,
         contentColor = consoleColors.onSurface,
         tonalElevation = 0.dp,
@@ -2232,12 +2920,22 @@ internal fun PointerCaptureStatus(
 
 @Composable
 private fun ConsoleControlContent(
+    trackpadDragging: Boolean,
+    onToggleDrag: () -> Unit,
+    applianceControls: Boolean,
+    microphone: MicrophoneAction?,
+    speaker: SpeakerAction?,
+    desktop: DesktopTools?,
     profile: HostProfile,
     session: BackendSession,
     pointerMode: PointerMode,
     keyboardVisible: Boolean,
     viewNavigationVisible: Boolean,
     scrollSensitivity: Float,
+    quickZoomPercent: Int,
+    onQuickZoomPercentChange: (Int) -> Unit,
+    showPanBarInstructions: Boolean,
+    onShowPanBarInstructionsChange: (Boolean) -> Unit,
     onClose: () -> Unit,
     onKeyboard: () -> Unit,
     onClipboard: () -> Unit,
@@ -2250,28 +2948,44 @@ private fun ConsoleControlContent(
     onVideo: () -> Unit,
     onPower: () -> Unit,
     onMore: () -> Unit,
+    onReconnect: () -> Unit,
+    onImmersiveMode: () -> Unit,
+    immersiveMode: Boolean,
+    onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val closeFocus = remember { FocusRequester() }
+    LaunchedEffect(closeFocus) { closeFocus.requestFocus() }
     Column(
         modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        SheetAction(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            stringResource(R.string.console_close_controls),
-            onClose,
-        )
-        SideSessionStatus(profile, session)
-        SheetAction(
-            Icons.Default.OpenWith,
-            stringResource(
-                R.string.console_scroll_sensitivity_value,
-                scrollSensitivity.formatZoom(),
-            ),
-            onScrollSettings,
-        )
+        SideSessionStatus(profile, session, closeFocus, onClose)
+        ViewActions(immersiveMode, onFit, onImmersiveMode)
+        if (speaker != null) {
+            Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).testTag("console-host-audio")) {
+                SettingsSwitch(
+                    title = stringResource(R.string.speaker_title),
+                    description = speaker.description,
+                    checked = speaker.state.active,
+                    enabled = speaker.enabled,
+                    onCheckedChange = { speaker.onClick() },
+                )
+            }
+        }
+        if (microphone != null) {
+            SheetAction(
+                microphone.icon,
+                microphone.label,
+                microphone.onClick,
+                modifier = Modifier.testTag("console-microphone-action"),
+                enabled = microphone.active || session.connection.isSessionUsable,
+                onLongClick = microphone.onLongClick,
+                onLongClickLabel = stringResource(R.string.mic_minimal),
+            )
+        }
         SheetToggle(
             Icons.Default.Keyboard,
             stringResource(
@@ -2283,7 +2997,17 @@ private fun ConsoleControlContent(
             ),
             keyboardVisible,
             onKeyboard,
+            enabled = session.connection.isSessionUsable,
         )
+        if (desktop != null) {
+            SheetAction(
+                Icons.Default.Search,
+                stringResource(R.string.quick_controls),
+                desktop.open,
+                modifier = Modifier.testTag("console-quick-open"),
+                enabled = desktop.enabled,
+            )
+        }
         val pasteProgress = session.pasteProgress
         SheetAction(
             if (pasteProgress == null) Icons.Default.ContentPaste else Icons.Default.Close,
@@ -2301,7 +3025,21 @@ private fun ConsoleControlContent(
                 )
             },
             onClipboard,
+            enabled = session.connection.isSessionUsable || pasteProgress != null,
         )
+        if (desktop != null && pasteProgress == null) {
+            HostClipboard.entries.forEach { action ->
+                SheetAction(
+                    if (action == HostClipboard.Copy) Icons.Default.ContentCopy else Icons.Default.ContentPaste,
+                    stringResource(action.label),
+                    onClick = {
+                        onClose()
+                        desktop.send(action.request)
+                    },
+                    enabled = desktop.enabled,
+                )
+            }
+        }
         PointerModeChoices(
             selected = pointerMode,
             captureEnabled = session.connection.isSessionUsable,
@@ -2319,32 +3057,75 @@ private fun ConsoleControlContent(
             viewNavigationVisible,
             onViewNavigation,
         )
-        MouseClickControls(onMouseClick)
+        if (session.connection.isSessionUsable) MouseClickControls(onMouseClick)
+        if (!applianceControls && pointerMode == PointerMode.Trackpad) {
+            SheetAction(
+                Icons.Default.OpenWith,
+                stringResource(if (trackpadDragging) R.string.comet_end_drag else R.string.comet_start_drag),
+                onToggleDrag,
+                enabled = session.connection.isSessionUsable,
+            )
+        }
         SheetAction(
-            Icons.Default.FitScreen,
-            stringResource(R.string.console_fit_view),
-            onFit,
+            Icons.Default.Refresh,
+            stringResource(
+                if (session.status == ConsoleMessage.AuthenticationExpired) R.string.console_sign_in_again
+                else R.string.console_reconnect_stream,
+            ),
+            onReconnect,
+            enabled = session.connection != ConnectionState.Reconnecting,
         )
         SheetAction(
             Icons.Default.OpenWith,
             stringResource(R.string.console_actual_size_remote_view),
             onActualSize,
         )
-        SheetAction(
-            Icons.Default.Tune,
-            stringResource(R.string.console_video_settings),
-            onVideo,
-        )
-        SheetAction(
-            Icons.Default.PowerSettingsNew,
-            stringResource(R.string.console_power_controls),
-            onPower,
-            enabled = session.connection.isSessionUsable,
-        )
+        if (applianceControls) {
+            SheetAction(
+                Icons.Default.Tune,
+                stringResource(R.string.console_video_settings),
+                onVideo,
+            )
+            SheetAction(
+                Icons.Default.PowerSettingsNew,
+                stringResource(R.string.console_power_controls),
+                onPower,
+                enabled = session.connection.isSessionUsable,
+            )
+        }
         SheetAction(
             Icons.Default.MoreVert,
             stringResource(R.string.console_more_actions),
             onMore,
+        )
+        SheetAction(
+            Icons.Default.OpenWith,
+            stringResource(
+                R.string.console_scroll_sensitivity_value,
+                scrollSensitivity.formatZoom(),
+            ),
+            onScrollSettings,
+        )
+        PanBarSettings(
+            quickZoomPercent, onQuickZoomPercentChange,
+            showPanBarInstructions, onShowPanBarInstructionsChange,
+            Modifier.padding(horizontal = 12.dp),
+        )
+        if (microphone != null) {
+            MinimalModeShortcutSetting(microphone)
+            Box(Modifier.padding(horizontal = 12.dp)) {
+                SettingsSwitch(
+                    title = stringResource(R.string.mic_confirm_setting),
+                    description = stringResource(R.string.mic_confirm_description),
+                    checked = !microphone.skipConfirmation,
+                    onCheckedChange = { microphone.onSkipConfirmationChange(!it) },
+                )
+            }
+        }
+        SheetAction(
+            Icons.Default.LinkOff,
+            stringResource(R.string.console_disconnect),
+            onDisconnect,
         )
     }
 }
@@ -2376,10 +3157,9 @@ private fun PointerModeChoices(
             style = MaterialTheme.typography.labelMedium,
             color = LocalConsoleColorScheme.current.onSurfaceMuted,
         )
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .testTag("console-pointer-mode-choices"),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -2459,10 +3239,9 @@ private fun MouseClickControls(onClick: (MouseButton) -> Unit) {
             style = MaterialTheme.typography.labelMedium,
             color = LocalConsoleColorScheme.current.onSurfaceMuted,
         )
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .testTag("console-mouse-button-actions"),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -2500,43 +3279,117 @@ private fun MouseClickButton(label: String, tag: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SideSessionStatus(profile: HostProfile, session: BackendSession) {
+private fun ViewActions(immersiveMode: Boolean, onFit: () -> Unit, onImmersiveMode: () -> Unit) {
+    val colors = LocalConsoleColorScheme.current
+    val fitLabel = stringResource(R.string.console_fit_view)
+    val fullScreenLabel = stringResource(
+        if (immersiveMode) R.string.console_exit_immersive else R.string.console_enter_immersive,
+    )
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        maxItemsInEachRow = if (LocalDensity.current.fontScale >= LARGE_TEXT_LAYOUT_FONT_SCALE) 1 else 2,
+    ) {
+        OutlinedButton(
+            onClick = onFit,
+            modifier = Modifier.weight(0.4f).heightIn(min = 48.dp).semantics { contentDescription = fitLabel },
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            Icon(Icons.Default.FitScreen, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(fitLabel)
+        }
+        OutlinedButton(
+            onClick = onImmersiveMode,
+            modifier = Modifier.weight(0.6f).heightIn(min = 48.dp).semantics { contentDescription = fullScreenLabel },
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            Icon(
+                if (immersiveMode) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(fullScreenLabel)
+        }
+    }
+}
+
+@Composable
+private fun SideSessionStatus(
+    profile: HostProfile,
+    session: BackendSession,
+    closeFocus: FocusRequester,
+    onClose: () -> Unit,
+) {
+    var details by rememberSaveable(profile.id) { mutableStateOf(false) }
     val consoleColors = LocalConsoleColorScheme.current
     val connectionStatus = connectionLabel(session.connection)
-    val statusSummary = sessionStatusSummary(session)
+    val statusSummary = if (details) sessionStatusSummary(session) else session.streamLabel.displayText()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("console-status-summary")
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(horizontal = 2.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = sessionStatusIcon(session.connection),
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-                tint = sessionStatusColor(session),
-            )
-            Text(
-                profile.name,
-                style = MaterialTheme.typography.labelLarge,
-                color = consoleColors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose, modifier = Modifier.focusRequester(closeFocus)) {
+                Icon(Icons.Default.Close, stringResource(R.string.console_close_controls))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    profile.name.ifBlank { profile.authority },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = consoleColors.onSurface,
+                    maxLines = if (details) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = sessionStatusIcon(session.connection),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = sessionStatusColor(session),
+                    )
+                    Text(
+                        listOf(connectionStatus, statusSummary)
+                            .filter(String::isNotBlank)
+                            .joinToString(stringResource(R.string.console_status_separator)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = consoleColors.onSurfaceMuted,
+                        modifier = Modifier.testTag("console-connection-status-label"),
+                    )
+                }
+            }
+            IconButton(onClick = { details = !details }) {
+                Icon(
+                    Icons.Default.Info,
+                    stringResource(if (details) R.string.console_hide_details else R.string.console_show_details),
+                    tint = if (details) consoleColors.active else consoleColors.onSurface,
+                )
+            }
         }
+        if (!details) return@Column
         Text(
-            listOf(connectionStatus, statusSummary)
-                .filter(String::isNotBlank)
-                .joinToString(stringResource(R.string.console_status_separator)),
+            profile.authority,
             style = MaterialTheme.typography.labelSmall,
             color = consoleColors.onSurfaceMuted,
-            modifier = Modifier.testTag("console-connection-status-label"),
         )
+        if (session.lastActionFeedback?.content == ConsoleMessage.VideoSettingsApplied) {
+            Text(
+                stringResource(R.string.console_message_video_settings_applied),
+                style = MaterialTheme.typography.labelSmall,
+                color = consoleColors.onSurfaceMuted,
+            )
+        }
         val applicationVersion = session.deviceStatus.applicationVersion.takeIf(String::isNotBlank)
         val hardwareVersion = session.deviceStatus.hardwareVersion?.takeIf(String::isNotBlank)
         val deviceDetails = listOfNotNull(
@@ -2577,18 +3430,6 @@ private fun SideSessionStatus(profile: HostProfile, session: BackendSession) {
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        session.lastActionFeedback?.let { feedback ->
-            key(feedback.revision) {
-                Text(
-                    feedback.content.displayText(),
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = consoleColors.onSurfaceMuted,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -2636,15 +3477,24 @@ private fun SheetAction(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
     val contentColor = if (enabled) consoleColors.onSurface else consoleColors.onSurfaceMuted
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel,
+            )
             .semantics {
                 contentDescription = label
                 if (!enabled) disabled()
@@ -2673,14 +3523,21 @@ private fun SheetToggle(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     val consoleColors = LocalConsoleColorScheme.current
+    val tint = when {
+        !enabled -> consoleColors.onSurfaceMuted
+        selected -> consoleColors.active
+        else -> consoleColors.onSurface
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .toggleable(
                 value = selected,
+                enabled = enabled,
                 role = Role.Switch,
                 onValueChange = { onClick() },
             )
@@ -2692,13 +3549,13 @@ private fun SheetToggle(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (selected) consoleColors.active else consoleColors.onSurface,
+            tint = tint,
         )
         Text(
             label,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.labelLarge,
-            color = if (selected) consoleColors.active else consoleColors.onSurface,
+            color = tint,
         )
     }
 }
@@ -2716,7 +3573,10 @@ private fun ScrollSettingsDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.console_scroll_settings_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text(
                     stringResource(R.string.console_scroll_settings_description),
                     style = MaterialTheme.typography.bodyMedium,
@@ -2772,6 +3632,7 @@ private fun VideoSettingsDialog(
     initial: VideoSettings,
     supportsManualResolution: Boolean,
     appliedTransport: String,
+    fallbackDetail: String?,
     initialMjpegFrameDetectionEnabled: Boolean,
     onDismiss: () -> Unit,
     onApply: (VideoSettings, Boolean) -> Unit,
@@ -2799,7 +3660,29 @@ private fun VideoSettingsDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("video-applied-transport"),
                 )
-                TransportChoiceRow(transport) { transport = it }
+                if (fallbackDetail != null) {
+                    Text(
+                        fallbackDetail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("video-fallback-detail"),
+                    )
+                }
+                ChoiceRow(
+                    stringResource(R.string.console_transport),
+                    VideoTransportPreference.entries,
+                    transport,
+                    { preference ->
+                        stringResource(
+                            when (preference) {
+                                VideoTransportPreference.Auto -> R.string.console_transport_auto
+                                VideoTransportPreference.WEBRTC -> R.string.console_transport_webrtc
+                                VideoTransportPreference.H264 -> R.string.console_transport_h264
+                                VideoTransportPreference.MJPEG -> R.string.console_transport_mjpeg
+                            },
+                        )
+                    },
+                ) { transport = it }
                 if (supportsManualResolution) {
                     ChoiceRow(
                         stringResource(R.string.console_resolution),
@@ -2846,7 +3729,10 @@ private fun VideoSettingsDialog(
                 }
                 if (transport != VideoTransportPreference.H264) {
                     Text(
-                        stringResource(R.string.console_mjpeg_settings),
+                        stringResource(
+                            if (transport == VideoTransportPreference.MJPEG) R.string.console_mjpeg_settings
+                            else R.string.console_mjpeg_fallback_settings,
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                     )
                     ChoiceRow(
@@ -2895,56 +3781,21 @@ private fun VideoSettingsDialog(
 }
 
 @Composable
-private fun TransportChoiceRow(
-    selected: VideoTransportPreference,
-    onSelect: (VideoTransportPreference) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.console_transport), style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            VideoTransportPreference.entries.forEach { preference ->
-                FilterChip(
-                    selected = preference == selected,
-                    onClick = { onSelect(preference) },
-                    label = {
-                        Text(
-                            when (preference) {
-                                VideoTransportPreference.Auto -> {
-                                    stringResource(R.string.console_transport_auto)
-                                }
-                                VideoTransportPreference.WEBRTC -> {
-                                    stringResource(R.string.console_transport_webrtc)
-                                }
-                                VideoTransportPreference.H264 -> {
-                                    stringResource(R.string.console_transport_h264)
-                                }
-                                VideoTransportPreference.MJPEG -> {
-                                    stringResource(R.string.console_transport_mjpeg)
-                                }
-                            },
-                        )
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChoiceRow(
+private fun <T> ChoiceRow(
     title: String,
-    choices: List<Int>,
-    selected: Int,
-    label: @Composable (Int) -> String,
-    onSelect: (Int) -> Unit,
+    choices: List<T>,
+    selected: T,
+    label: @Composable (T) -> String,
+    onSelect: (T) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            stringResource(R.string.console_video_preference, title, label(selected)),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             choices.forEach { choice ->
@@ -3052,7 +3903,10 @@ private fun ConfirmPowerDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
                 Text(
                     stringResource(
                         R.string.console_confirm_host_target,
@@ -3069,6 +3923,14 @@ private fun ConfirmPowerDialog(
             Button(
                 onClick = onConfirm,
                 modifier = Modifier.testTag("power-confirmation-action"),
+                colors = if (action == PowerAction.Reset || action is PowerAction.LongPress) {
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    )
+                } else {
+                    ButtonDefaults.buttonColors()
+                },
             ) {
                 Text(confirmLabel)
             }
@@ -3094,7 +3956,10 @@ private fun DisconnectConfirmationDialog(
             Text(stringResource(R.string.console_disconnect_title, destinationName))
         },
         text = {
-            Text(stringResource(R.string.console_disconnect_detail, authority))
+            Text(
+                stringResource(R.string.console_disconnect_detail, authority),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
         },
         confirmButton = {
             Button(
@@ -3114,6 +3979,7 @@ private fun DisconnectConfirmationDialog(
 
 @Composable
 private fun MoreActionsDialog(
+    applianceControls: Boolean,
     onDismiss: () -> Unit,
     onReconnect: () -> Unit,
     onResetHid: () -> Unit,
@@ -3128,6 +3994,7 @@ private fun MoreActionsDialog(
     automationAvailable: Boolean,
     onAutomation: () -> Unit,
     picoClawAvailable: Boolean,
+    picoClawUnsupported: Boolean,
     onPicoClaw: () -> Unit,
     immersiveMode: Boolean,
     onImmersiveMode: () -> Unit,
@@ -3141,6 +4008,7 @@ private fun MoreActionsDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                Text(stringResource(R.string.console_actions_session_group), style = MaterialTheme.typography.titleSmall)
                 OutlinedButton(onClick = onReconnect, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Refresh, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -3149,9 +4017,34 @@ private fun MoreActionsDialog(
                 OutlinedButton(onClick = onResetHid, modifier = Modifier.fillMaxWidth()) {
                     Icon(Icons.Default.Usb, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.console_reset_keyboard_mouse))
+                    Text(stringResource(if (applianceControls) R.string.console_reset_keyboard_mouse else R.string.comet_release_input))
                 }
                 OutlinedButton(
+                    onClick = onImmersiveMode,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("immersive-mode-action"),
+                ) {
+                    Icon(Icons.Default.FitScreen, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(
+                            if (immersiveMode) {
+                                R.string.console_exit_immersive
+                            } else {
+                                R.string.console_enter_immersive
+                            },
+                        ),
+                    )
+                }
+                OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Default.LinkOff, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.console_disconnect))
+                }
+                if (applianceControls) HorizontalDivider()
+                if (applianceControls) Text(stringResource(R.string.console_actions_device_group), style = MaterialTheme.typography.titleSmall)
+                if (applianceControls) OutlinedButton(
                     onClick = onDeviceInfo,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3222,6 +4115,7 @@ private fun MoreActionsDialog(
                 if (picoClawAvailable) {
                     OutlinedButton(
                         onClick = onPicoClaw,
+                        enabled = !picoClawUnsupported,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("picoclaw-action"),
@@ -3230,30 +4124,14 @@ private fun MoreActionsDialog(
                         Spacer(Modifier.width(8.dp))
                         Text(stringResource(R.string.picoclaw_action))
                     }
+                    if (picoClawUnsupported) {
+                        Text(
+                            stringResource(R.string.picoclaw_unsupported_firmware),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
-                OutlinedButton(
-                    onClick = onImmersiveMode,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("immersive-mode-action"),
-                ) {
-                    Icon(Icons.Default.FitScreen, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(
-                            if (immersiveMode) {
-                                R.string.console_exit_immersive
-                            } else {
-                                R.string.console_enter_immersive
-                            },
-                        ),
-                    )
-                }
-                OutlinedButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Default.LinkOff, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.console_disconnect))
-                }
+
             }
         },
         confirmButton = {},
@@ -3265,16 +4143,24 @@ private fun MoreActionsDialog(
     )
 }
 
-internal enum class ConsoleControlsPresentation { BottomSheet, SideOverlay, SupportingPane }
+internal enum class ConsoleControlsPresentation {
+    BottomSheet, SideOverlay, BottomDock, SupportingPane, Tabletop,
+}
 
 internal fun consoleControlsPresentation(
     isExpandedWidth: Boolean,
     isCompactWidth: Boolean,
     heightDp: Float,
+    videoAndControlsFit: Boolean = false,
+    bookPanesFit: Boolean = false,
+    tabletop: Boolean = false,
 ): ConsoleControlsPresentation = when {
+    tabletop -> ConsoleControlsPresentation.Tabletop
+    bookPanesFit -> ConsoleControlsPresentation.SupportingPane
     heightDp < COMPACT_PORTRAIT_MIN_HEIGHT_DP -> ConsoleControlsPresentation.SideOverlay
-    isExpandedWidth -> ConsoleControlsPresentation.SupportingPane
     isCompactWidth -> ConsoleControlsPresentation.BottomSheet
+    isExpandedWidth -> ConsoleControlsPresentation.SupportingPane
+    videoAndControlsFit -> ConsoleControlsPresentation.BottomDock
     else -> ConsoleControlsPresentation.SideOverlay
 }
 
@@ -3299,12 +4185,18 @@ private fun connectionLabel(state: ConnectionState): String = stringResource(
 )
 
 private const val MEDIUM_WIDTH_DP = 600f
+private val MIN_BOTTOM_DOCK_HEIGHT = 240.dp
+private val MIN_BOOK_PANE_WIDTH = 280.dp
+private val MIN_TABLETOP_VIDEO_HEIGHT = 96.dp
+private val MIN_TABLETOP_TOOL_HEIGHT = 72.dp
 private const val COMPACT_PORTRAIT_MIN_HEIGHT_DP = 480f
 private const val COMPACT_SIDE_SHEET_WIDTH_DP = 216f
 private const val MEDIUM_SIDE_SHEET_WIDTH_DP = 280f
 private const val SUPPORTING_PANE_WIDTH_DP = 320
 private const val MAX_SIDE_SHEET_WIDTH_FRACTION = 0.78f
 private const val BOTTOM_SHEET_MAX_HEIGHT_FRACTION = 0.78f
+// Material's drag handle is 48 dp tall. Leave a further 8 dp between it and fitted video.
+private val SHEET_DRAG_HANDLE_HEIGHT = 56.dp
 private const val CONTROL_SCRIM_ALPHA = 0.32f
 private val OFFLINE_UPDATE_MIME_TYPES = arrayOf(
     "application/gzip",

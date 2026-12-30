@@ -47,6 +47,7 @@ class MainActivity : FragmentActivity() {
             savedCredentialStore = savedCredentialStore,
             credentialResults = authenticationCoordinator.results,
             localNetworkAccess = container.localNetworkAccess,
+            freshLauncherLaunch = savedInstanceState == null && intent.action == Intent.ACTION_MAIN,
         )
         val viewModel = ViewModelProvider(this, factory)[AppViewModel::class.java]
         appViewModel = viewModel
@@ -72,10 +73,17 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) appViewModel?.releaseAllInput()
+    }
+
     override fun onStop() {
         if (!isChangingConfigurations) {
-            appViewModel?.clearSensitiveWorkForBackground()
-            appViewModel?.setForeground(false)
+            appViewModel?.let { model ->
+                val abandonConnection = model.clearSensitiveWorkForBackground()
+                model.setForeground(false, abandonConnection)
+            }
         }
         super.onStop()
     }

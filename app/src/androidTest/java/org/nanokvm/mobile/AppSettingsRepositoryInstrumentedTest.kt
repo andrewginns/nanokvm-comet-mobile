@@ -16,6 +16,30 @@ import org.nanokvm.mobile.data.ThemeMode
 @RunWith(AndroidJUnit4::class)
 class AppSettingsRepositoryInstrumentedTest {
     @Test
+    fun panBarPreferencesRoundTripIndependentlyAndClampToTheSliderRange() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repository = AppSettingsRepository(context)
+        val previous = repository.settings.first()
+        try {
+            repository.setQuickZoomPercent(86)
+            repository.setShowPanBarInstructions(true)
+            val custom = AppSettingsRepository(context).settings.first()
+            assertEquals(86, custom.quickZoomPercent)
+            assertEquals(true, custom.showPanBarInstructions)
+            repository.setQuickZoomPercent(-1)
+            assertEquals(50, repository.settings.first().quickZoomPercent)
+            repository.setQuickZoomPercent(101)
+            repository.setShowPanBarInstructions(false)
+            val hidden = AppSettingsRepository(context).settings.first()
+            assertEquals(100, hidden.quickZoomPercent)
+            assertEquals(false, hidden.showPanBarInstructions)
+        } finally {
+            repository.setQuickZoomPercent(previous.quickZoomPercent)
+            repository.setShowPanBarInstructions(previous.showPanBarInstructions)
+        }
+    }
+
+    @Test
     fun scrollSensitivityIsPersistedAndObservedByANewRepository() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repository = AppSettingsRepository(context)

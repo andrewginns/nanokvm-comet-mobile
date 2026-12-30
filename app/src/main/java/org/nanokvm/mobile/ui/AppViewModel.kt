@@ -1,5 +1,6 @@
 package org.nanokvm.mobile.ui
 
+import org.nanokvm.mobile.DeviceTarget
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.SavedStateHandle
@@ -23,8 +24,13 @@ import org.nanokvm.mobile.data.HostProfile
 import org.nanokvm.mobile.clipboard.ClipboardPayload
 import org.nanokvm.mobile.data.AppSettings
 import org.nanokvm.mobile.data.AppSettingsStore
+import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.DesktopSettings
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
+import org.nanokvm.mobile.data.DEFAULT_QUICK_ZOOM_PERCENT
 import org.nanokvm.mobile.data.DEFAULT_SCROLL_SENSITIVITY
 import org.nanokvm.mobile.data.ThemeMode
+import org.nanokvm.mobile.data.normalizeQuickZoomPercent
 import org.nanokvm.mobile.data.normalizeScrollSensitivity
 import org.nanokvm.mobile.data.ProfileCatalogState
 import org.nanokvm.mobile.data.ProfilesRepository
@@ -39,6 +45,7 @@ import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.RemoteInputSink
 import org.nanokvm.mobile.runtime.VideoSurfaceSink
 import org.nanokvm.mobile.runtime.TrustPreflightOutcome
+import org.nanokvm.mobile.runtime.toInspectionFailure
 import org.nanokvm.mobile.runtime.ApprovedAdministrationDestination
 import org.nanokvm.mobile.runtime.NanoKvmPasswordChangeCoordinator
 import org.nanokvm.mobile.runtime.NanoKvmPasswordChangeLocalFailure
@@ -64,7 +71,11 @@ sealed interface AppScreen {
         val profile: HostProfile,
         val failure: ConnectionFailure,
         val primaryRecovery: ConnectionIssueRecovery?,
-    ) : AppScreen
+    ) : AppScreen {
+        val canEdit: Boolean
+            get() = primaryRecovery == ConnectionIssueRecovery.EditConnection ||
+                failure == ConnectionFailure.Unreachable || failure == ConnectionFailure.TimedOut
+    }
     data class ReviewCertificate(
         val profile: HostProfile,
         val certificate: CertificateDetails,
@@ -93,7 +104,7 @@ internal fun initialConnectionIssue(
             ConnectionIssueRecovery.EditConnection
         failure == ConnectionFailure.AppInBackground -> ConnectionIssueRecovery.Retry
         retryable -> ConnectionIssueRecovery.Retry
-        failure is ConnectionFailure.RequestRejected && failure.responseCode == 401 ->
+        failure is ConnectionFailure.RequestRejected && failure.responseCode in setOf(401, 403) ->
             ConnectionIssueRecovery.UseAnotherPassword
         else -> null
     },
@@ -104,14 +115,23 @@ data class AppUiState(
     val profiles: List<HostProfile> = emptyList(),
     /** True only after profile storage has produced a renderable terminal state. */
     val profileCatalogResolved: Boolean = false,
+    val reconnectOnLaunch: Boolean = false,
     val savedPasswordProfileIds: Set<String> = emptySet(),
+    val skippedMicrophonePrompts: Set<String> = emptySet(),
+    val minimalModeShortcuts: Map<String, MinimalModeShortcuts> = emptyMap(),
+    val desktopSettings: Map<String, DesktopSettings> = emptyMap(),
     val scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
+    val quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    val showPanBarInstructions: Boolean = false,
+    val keyboardLayout: KeyboardLayout = KeyboardLayout.Us,
+    val trackpadDefault: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useDynamicColor: Boolean = true,
     val mjpegFrameDetectionEnabled: Boolean = false,
     val backendSession: BackendSession = BackendSession(),
     val credentialPrompt: CredentialPromptRequest? = null,
     val passwordChangeInProgress: Boolean = false,
+    val totpProfile: HostProfile? = null,
     val passwordEntryProfile: HostProfile? = null,
     val profileStorageIssue: ProfileStorageIssue? = null,
     val profileStorageBusy: Boolean = false,
@@ -169,6 +189,7 @@ class AppViewModel internal constructor(
     credentialResults: Flow<CredentialPromptResult>,
     private val savedStateHandle: SavedStateHandle,
     private val localNetworkAccess: LocalNetworkAccess,
+    freshLauncherLaunch: Boolean,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(
         AppUiState(screen = RestorableAppScreenState.restore(savedStateHandle)),
@@ -190,7 +211,9 @@ class AppViewModel internal constructor(
     private var activePasswordChangeCoordinator: NanoKvmPasswordChangeCoordinator? = null
     private var pendingTrustIntent: PendingTrustIntent? = null
     private var pendingMjpegFrameDetectionEnabled: Boolean? = null
-    private var foreground = true
+    private var foreground = false
+    private var launchReconnectPending = freshLauncherLaunch
+    private var lastConnectedProfileId: String? = null
     private val appNoticeIds = AtomicLong()
 
     private fun updateWithNotice(
@@ -221,7 +244,9 @@ class AppViewModel internal constructor(
                     session.connection == ConnectionState.Disconnected ||
                     session.connection == ConnectionState.Failed
                 ) {
-                    consoleSessionDraftOwner.clear()
+                    consoleSessionDraftOwner.clear(
+                        keepOfflinePicker = session.connection != ConnectionState.Failed,
+                    )
                 }
                 mutableState.update { it.copy(backendSession = session) }
             }
@@ -270,6 +295,57 @@ class AppViewModel internal constructor(
         }
     }
 
+    fun setReconnectOnLaunch(enabled: Boolean) {
+        viewModelScope.launch {
+            try {
+                settingsWriteMutex.withLock { profilesRepository.setReconnectOnLaunch(enabled) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                updateWithNotice(AppNotice.Simple(SimpleNotice.ReconnectPreferenceSaveFailed))
+            }
+        }
+    }
+
+    fun setKeyboardLayout(layout: KeyboardLayout) = persistConsoleDefault { setKeyboardLayout(layout) }
+
+    fun setTrackpadDefault(enabled: Boolean) = persistConsoleDefault { setTrackpadDefault(enabled) }
+
+    fun setQuickZoomPercent(percent: Int) = persistConsoleDefault {
+        setQuickZoomPercent(normalizeQuickZoomPercent(percent))
+    }
+
+    fun setShowPanBarInstructions(enabled: Boolean) = persistConsoleDefault {
+        setShowPanBarInstructions(enabled)
+    }
+
+    fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) {
+        if ((mutableState.value.screen as? AppScreen.Console)?.profile != profile) return
+        persistConsoleDefault { profilesRepository.setSkipMicrophoneConfirmation(profile, skip) }
+    }
+
+    fun setDesktopSettings(profile: HostProfile, settings: DesktopSettings) {
+        if ((mutableState.value.screen as? AppScreen.Console)?.profile != profile) return
+        persistConsoleDefault { profilesRepository.setDesktopSettings(profile, settings) }
+    }
+
+    fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts) {
+        if ((mutableState.value.screen as? AppScreen.Console)?.profile != profile) return
+        persistConsoleDefault { profilesRepository.setMinimalModeShortcuts(profile, shortcuts) }
+    }
+
+    private fun persistConsoleDefault(write: suspend AppSettingsStore.() -> Unit) {
+        viewModelScope.launch {
+            try {
+                settingsWriteMutex.withLock { appSettingsStore.write() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                updateWithNotice(AppNotice.Simple(SimpleNotice.ConsoleDefaultSaveFailed))
+            }
+        }
+    }
+
     fun setMjpegFrameDetectionEnabled(enabled: Boolean) {
         val currentIntent = pendingMjpegFrameDetectionEnabled
             ?: mutableState.value.mjpegFrameDetectionEnabled
@@ -281,7 +357,7 @@ class AppViewModel internal constructor(
                     appSettingsStore.setMjpegFrameDetectionEnabled(enabled)
                     // Preference collection is local-only; this is the sole explicit appliance
                     // write and only follows a successful local persistence operation.
-                    backend.setMjpegFrameDetectionEnabled(enabled)
+                    backend.features.appliance?.setMjpegFrameDetectionEnabled(enabled)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -298,10 +374,14 @@ class AppViewModel internal constructor(
     }
 
     private fun applyAppSettings(settings: AppSettings) {
-        backend.setMjpegFrameDetectionPreference(settings.mjpegFrameDetectionEnabled)
+        backend.features.appliance?.setMjpegFrameDetectionPreference(settings.mjpegFrameDetectionEnabled)
         mutableState.update {
             it.copy(
                 scrollSensitivity = settings.scrollSensitivity,
+                quickZoomPercent = settings.quickZoomPercent,
+                showPanBarInstructions = settings.showPanBarInstructions,
+                keyboardLayout = settings.keyboardLayout,
+                trackpadDefault = settings.trackpadDefault,
                 themeMode = settings.themeMode,
                 useDynamicColor = settings.useDynamicColor,
                 mjpegFrameDetectionEnabled = settings.mjpegFrameDetectionEnabled,
@@ -322,10 +402,15 @@ class AppViewModel internal constructor(
                         } catch (_: Throwable) {
                             mutableState.value.savedPasswordProfileIds
                         }
+                        lastConnectedProfileId = catalog.lastConnectedProfileId
                         mutableState.update {
                             it.copy(
                                 profiles = catalog.profiles,
                                 profileCatalogResolved = true,
+                                reconnectOnLaunch = catalog.reconnectOnLaunch,
+                                skippedMicrophonePrompts = catalog.skippedMicrophonePrompts,
+                                minimalModeShortcuts = catalog.minimalModeShortcuts,
+                                desktopSettings = catalog.desktopSettings,
                                 savedPasswordProfileIds = credentialIds,
                                 profileStorageIssue = null,
                                 profileStorageBusy = false,
@@ -337,6 +422,9 @@ class AppViewModel internal constructor(
                             profiles = emptyList(),
                             profileCatalogResolved = true,
                             savedPasswordProfileIds = emptySet(),
+                            skippedMicrophonePrompts = emptySet(),
+                            minimalModeShortcuts = emptyMap(),
+                            desktopSettings = emptyMap(),
                             profileStorageIssue = ProfileStorageIssue.Corrupted,
                             profileStorageBusy = false,
                         )
@@ -346,12 +434,25 @@ class AppViewModel internal constructor(
                             profiles = emptyList(),
                             profileCatalogResolved = true,
                             savedPasswordProfileIds = emptySet(),
+                            skippedMicrophonePrompts = emptySet(),
+                            minimalModeShortcuts = emptyMap(),
+                            desktopSettings = emptyMap(),
                             profileStorageIssue = ProfileStorageIssue.Unavailable,
                             profileStorageBusy = false,
                         )
                     }
                 }
+                reconnectOnLaunchIfReady()
             }
+        }
+    }
+
+    private fun reconnectOnLaunchIfReady() {
+        val current = mutableState.value
+        if (!launchReconnectPending || !foreground || !current.profileCatalogResolved) return
+        launchReconnectPending = false
+        if (current.reconnectOnLaunch && current.screen == AppScreen.Profiles) {
+            current.profiles.firstOrNull { it.id == lastConnectedProfileId }?.let(::prepareConnection)
         }
     }
 
@@ -364,7 +465,7 @@ class AppViewModel internal constructor(
         if (!profileCatalogIsActionable()) return
         val screen = AppScreen.EditProfile(
             profile = HostProfile(
-                name = "NanoKVM ${mutableState.value.profiles.size + 1}",
+                name = "${DeviceTarget.profileName} ${mutableState.value.profiles.size + 1}",
                 host = "",
             ),
             isNew = true,
@@ -603,7 +704,7 @@ class AppViewModel internal constructor(
 
     fun editConnectionIssue() {
         val issue = mutableState.value.screen as? AppScreen.ConnectionIssue ?: return
-        if (issue.primaryRecovery != ConnectionIssueRecovery.EditConnection) return
+        if (!issue.canEdit) return
         val currentProfile = mutableState.value.profiles.firstOrNull { it.id == issue.profile.id }
             ?: issue.profile
         editProfile(currentProfile)
@@ -828,9 +929,23 @@ class AppViewModel internal constructor(
         val request = ConnectRequest(profile = profile, password = password)
         val attempt = ConnectionAttempt(request, stagedCredential)
         replaceActiveAttempt(attempt)
+        if (DeviceTarget.supportsTotp && profile.requiresTotp) {
+            mutableState.update { it.copy(screen = AppScreen.Profiles, totpProfile = profile) }
+            return
+        }
         launchConnect(attempt, request) {
             performConnectInCurrentCoroutine(attempt, request)
         }
+    }
+
+    fun submitTotp(code: String) {
+        val attempt = attempts.current ?: return
+        if (attempt.request.profile != mutableState.value.totpProfile ||
+            code.length != 6 || code.any { it !in '0'..'9' }) return
+        val request = attempt.request.copy(totp = code.toCharArray())
+        attempt.continueWith(request)
+        mutableState.update { it.copy(totpProfile = null) }
+        launchConnect(attempt, request) { performConnectInCurrentCoroutine(attempt, request) }
     }
 
     fun trustCertificate(persist: Boolean) {
@@ -978,9 +1093,12 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun setForeground(foreground: Boolean) {
+    fun setForeground(foreground: Boolean, abandonConnection: Boolean = false) {
         this.foreground = foreground
-        if (!foreground) backend.releaseAllInput()
+        if (!foreground) {
+            launchReconnectPending = false
+            backend.releaseAllInput()
+        }
         val networkFlowActive = mutableState.value.screen.let { screen ->
             screen is AppScreen.Connecting ||
                 screen is AppScreen.ReviewCertificate ||
@@ -992,13 +1110,16 @@ class AppViewModel internal constructor(
             backend.setForeground(false)
             return
         }
-        backend.setForeground(foreground)
+        backend.setForeground(foreground, abandonConnection)
+        if (foreground) reconnectOnLaunchIfReady()
     }
 
     /** Called only for a genuine background transition, never configuration recreation. */
-    fun clearSensitiveWorkForBackground() {
+    fun clearSensitiveWorkForBackground(): Boolean {
+        val interruptedScreen = mutableState.value.screen
         foreground = false
-        consoleSessionDraftOwner.clear()
+        consoleSessionDraftOwner.offlineDocumentHandoff.clear()
+        consoleSessionDraftOwner.clear(keepOfflinePicker = interruptedScreen is AppScreen.Console)
         connectJob?.cancel()
         connectJob = null
         clearActiveAttempt()
@@ -1008,7 +1129,6 @@ class AppViewModel internal constructor(
         val promptInProgress = mutableState.value.credentialPrompt != null
         if (!promptInProgress) clearPendingCredentialAction()
         if (!promptInProgress) cancelPasswordChange()
-        val interruptedScreen = mutableState.value.screen
         val mustReturnToProfiles = interruptedScreen is AppScreen.Connecting ||
             interruptedScreen is AppScreen.ReviewCertificate
         if (mustReturnToProfiles) persistRestorableScreen(AppScreen.Profiles)
@@ -1021,6 +1141,7 @@ class AppViewModel internal constructor(
                 sensitiveWorkGeneration = it.sensitiveWorkGeneration + 1,
             )
         }
+        return interruptedScreen is AppScreen.Connecting
     }
 
     fun releaseAllInput() {
@@ -1038,6 +1159,7 @@ class AppViewModel internal constructor(
     }
 
     fun receiveSharedPlainText(payload: ClipboardPayload) {
+        launchReconnectPending = false
         if (payload.text.isEmpty()) {
             updateWithNotice(AppNotice.Share(ShareNotice.Empty))
             return
@@ -1058,6 +1180,7 @@ class AppViewModel internal constructor(
     }
 
     fun reportShareNotice(notice: ShareNotice) {
+        launchReconnectPending = false
         updateWithNotice(AppNotice.Share(notice))
     }
 
@@ -1483,14 +1606,14 @@ class AppViewModel internal constructor(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
                 if (pendingTrustIntent === intent) {
                     pendingTrustIntent = null
                     mutableState.update {
                         it.copy(
                             screen = initialConnectionIssue(
                                 profile = intent.profile,
-                                failure = ConnectionFailure.CertificateInspectionFailed,
+                                failure = error.toInspectionFailure(),
                                 retryable = true,
                             ),
                         )
@@ -1533,23 +1656,27 @@ class AppViewModel internal constructor(
                 } catch (_: Throwable) {
                     mutableState.value.savedPasswordProfileIds
                 }
+                if (!owns(attempt, request)) return
+                val remembered = try {
+                    profilesRepository.recordConnectedProfile(request.profile.id)
+                    true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    false
+                }
                 if (!finishAttemptIfOwned(attempt, request)) return
-                if (saveError == null) {
-                    mutableState.update {
-                        it.copy(
-                            screen = AppScreen.Console(request.profile),
-                            savedPasswordProfileIds = savedPasswordProfileIds,
-                        )
-                    }
-                } else {
-                    updateWithNotice(
-                        AppNotice.Credential(CredentialNotice.ConnectedPasswordSaveFailed),
-                    ) {
-                        copy(
-                            screen = AppScreen.Console(request.profile),
-                            savedPasswordProfileIds = savedPasswordProfileIds,
-                        )
-                    }
+                mutableState.update {
+                    it.copy(
+                        screen = AppScreen.Console(request.profile),
+                        savedPasswordProfileIds = savedPasswordProfileIds,
+                    )
+                }
+                if (saveError != null) {
+                    updateWithNotice(AppNotice.Credential(CredentialNotice.ConnectedPasswordSaveFailed))
+                }
+                if (!remembered) {
+                    updateWithNotice(AppNotice.Simple(SimpleNotice.LastConnectionSaveFailed))
                 }
             }
             is ConnectOutcome.CertificateReviewRequired -> mutableState.update {
@@ -1592,6 +1719,7 @@ class AppViewModel internal constructor(
         private val savedCredentialStore: SavedCredentials,
         private val credentialResults: Flow<CredentialPromptResult>,
         private val localNetworkAccess: LocalNetworkAccess,
+        private val freshLauncherLaunch: Boolean,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1610,6 +1738,7 @@ class AppViewModel internal constructor(
                 credentialResults,
                 handle,
                 localNetworkAccess,
+                freshLauncherLaunch,
             ) as T
         }
     }
@@ -1632,6 +1761,7 @@ class AppViewModel internal constructor(
 
     private fun clearActiveAttempt() {
         attempts.clear()
+        mutableState.update { it.copy(totpProfile = null) }
     }
 
     private suspend fun savedCredentialIds(profiles: List<HostProfile>): Set<String> = buildSet {
@@ -1666,6 +1796,7 @@ internal object RestorableAppScreenState {
     private const val STATE_EDIT_HOST = "edit.host"
     private const val STATE_EDIT_PORT = "edit.port"
     private const val STATE_EDIT_HTTPS = "edit.https"
+    private const val STATE_EDIT_TOTP = "edit.totp"
     private const val STATE_EDIT_USERNAME = "edit.username"
     private const val STATE_EDIT_CERTIFICATE = "edit.certificate"
     private val editStateKeys = listOf(
@@ -1675,6 +1806,7 @@ internal object RestorableAppScreenState {
         STATE_EDIT_HOST,
         STATE_EDIT_PORT,
         STATE_EDIT_HTTPS,
+        STATE_EDIT_TOTP,
         STATE_EDIT_USERNAME,
         STATE_EDIT_CERTIFICATE,
     )
@@ -1693,6 +1825,7 @@ internal object RestorableAppScreenState {
                 savedStateHandle[STATE_EDIT_HOST] = screen.profile.host
                 savedStateHandle[STATE_EDIT_PORT] = screen.profile.port
                 savedStateHandle[STATE_EDIT_HTTPS] = screen.profile.useHttps
+                savedStateHandle[STATE_EDIT_TOTP] = screen.profile.requiresTotp
                 savedStateHandle[STATE_EDIT_USERNAME] = screen.profile.username
                 savedStateHandle[STATE_EDIT_CERTIFICATE] = screen.profile.trustedCertificateSha256
             }
@@ -1713,10 +1846,11 @@ internal object RestorableAppScreenState {
         return AppScreen.EditProfile(
             profile = HostProfile(
                 id = id,
-                name = savedStateHandle.get<String>(STATE_EDIT_NAME) ?: "NanoKVM",
+                name = savedStateHandle.get<String>(STATE_EDIT_NAME) ?: DeviceTarget.profileName,
                 host = savedStateHandle.get<String>(STATE_EDIT_HOST).orEmpty(),
                 port = savedStateHandle.get<Int>(STATE_EDIT_PORT) ?: 443,
                 useHttps = savedStateHandle.get<Boolean>(STATE_EDIT_HTTPS) ?: true,
+                requiresTotp = savedStateHandle.get<Boolean>(STATE_EDIT_TOTP) ?: false,
                 username = savedStateHandle.get<String>(STATE_EDIT_USERNAME) ?: "admin",
                 trustedCertificateSha256 = savedStateHandle[STATE_EDIT_CERTIFICATE],
             ),

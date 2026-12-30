@@ -4,10 +4,200 @@ NanoKVM Mobile and Comet Mobile have independent release histories and Android
 version codes. Each signed APK has its own release notes. Select your app in the
 [download table](README.md) to find the current release.
 
-The entries below record NanoKVM source milestones on this branch. Published
+The entries below record source milestones for both apps. Published
 releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
+
+### NanoKVM Mobile 0.3.35 (45) and Comet Mobile 0.1.21 (24)
+
+- Hold the floating scroll pad to turn it into a joystick. Pull up or down and keep your finger still to scroll continuously. Pull farther to speed up, ease back to slow down, return to the center to pause, or cross it to reverse. Lift to stop.
+- The knob tracks the pull inside the same button, and the rim pulses in the direction you are scrolling. Short swipes and horizontal scrolling still work as before.
+
+### NanoKVM Mobile 0.3.34 (44) and Comet Mobile 0.1.20 (23)
+
+- Long-press the floating scroll pad, then drag up or down to scroll continuously at the selected sensitivity. Move back to the starting point to pause, cross it to reverse, or lift to stop.
+
+### NanoKVM Mobile 0.3.33 (43) and Comet Mobile 0.1.19 (22)
+
+- Swipe up on the clipboard button for Ctrl+C or hold for Ctrl+V. The hint and vibration indicate which shortcut will fire on release. Slide back down after a swipe or move away after a hold to cancel.
+- Both shortcuts are also available in Controls. They act on the host without reading the phone clipboard. In a terminal, Ctrl+C can interrupt a running command.
+- Tap still previews phone text for typing. During typing the button only stops the transfer.
+
+### Comet Mobile 0.1.18 (21)
+
+- Turn on **Controls → Host audio** to hear the computer’s HDMI output on Android. Select **GLKVM** as the computer’s sound output. Wider toolbars also have a speaker button.
+- Listening works independently of microphone sharing. It uses a separate receive-only WebRTC connection alongside Direct H.264 and requires no microphone permission. Playback stops when you leave the app or disconnect. It stays off on reconnect.
+
+### NanoKVM Mobile 0.3.32 (42) and Comet Mobile 0.1.17 (20)
+
+- Pinch in from opposite edges and lift, or hold the existing keyboard button, to open [Quick Open](docs/QUICK_OPEN.md). Search for actions or apps locally, send a search to the connected computer, or insert text.
+- Hold the pinch and slide to arrange windows, switch apps or change desktops. Spread back out to cancel. The same controls are available by tapping **Arrange**. Swipe three fingers for Task view, the desktop or adjacent virtual desktops.
+- Windows Search is the default. Choose PowerToys Command Palette, PowerToys Run or macOS Spotlight, change any of the eight directions, or turn desktop gestures off per connection.
+- The two apps now share shortcut timing and input validation. Each uses its own KVM keyboard protocol and stops sending on session loss or input release.
+- NanoKVM now clears an expired session’s in-memory token before showing that sign-in is required again.
+
+### NanoKVM Mobile 0.3.31 (41) and Comet Mobile 0.1.16 (18)
+
+- Opening the keyboard preserves video scale in Fit and Quick Zoom. Tap Fit to resize the picture to the available space.
+
+### Comet Mobile 0.1.15 (17)
+
+- In minimal mode, hold on the video to click under your finger, or hold two fingers to right-click between them. Holds follow zoom and pan. Slides still move the pointer relatively, and holding on the waveform or outside the picture sends no click.
+- Leaving minimal mode after a touch gesture no longer cuts the double Esc shortcut short.
+
+### Comet Mobile 0.1.14 (16)
+
+- Entering minimal mode sends **Ctrl+Shift+Space** to the connected computer once the microphone is live. Leaving with **Back**, **Esc** or the waveform sends **Esc** twice, 180 ms apart. Using the mic in the standard view sends no automatic keys.
+- Open **Controls → Minimal mode shortcuts** to change or clear either sequence for this Comet. The confirmation prompt shows the selected keys. Rotation, cancellation, connection loss and app backgrounding do not trigger shortcuts.
+
+### NanoKVM Mobile 0.3.30 (40) and Comet Mobile 0.1.13 (15)
+
+- In Comet, hold **Mic** for a minimal view with a live waveform. Slide to move the pointer, hold one or two fingers to click or right-click, and pinch to zoom. Tap the waveform to stop sharing or press **Back** to restore controls while sharing continues.
+- In Comet’s normal console, the live waveform sits beside a coral stop button. The screen stays awake whenever the microphone is active.
+- NanoKVM includes the shared trackpad changes. Its usual tap, long-press and zoom gestures stay the same.
+
+### NanoKVM Mobile 0.3.29 (39) and Comet Mobile 0.1.12 (14)
+
+- Hold **Backspace** on the floating bar to keep deleting. Lift your finger to stop.
+- Hold **Enter** to send **Shift+Enter** once. Tap for regular **Enter**. Both gestures work with the phone keyboard open or closed.
+
+### NanoKVM Mobile 0.3.28 (38) and Comet Mobile 0.1.11 (13)
+
+- Tap **Tab**, **Backspace** or **Enter** in the floating bar to send a key to the connected computer. All three stay available with the phone keyboard open or closed, including when you hide the pan bar.
+- The teal group contains remote keys. The adjacent group contains the app controls. On narrow screens you can find **Type phone clipboard** in Controls.
+- In Comet, starting and stopping microphone sharing leaves the three keys in place. You can use them before, during and after dictation.
+
+### Comet Mobile 0.1.10 (12)
+
+- Check **Don’t show again for this Comet** when you start sharing. Future taps on the mic skip the confirmation for that profile. To restore it, turn on **Controls → Confirm before sharing microphone**.
+- Tap **Backspace** or **Enter** beside Stop to send a keystroke to the connected computer without opening the phone keyboard. The keys stay available when you hide the pan bar.
+- On Android 10 and later, Comet can recover from a local H.264 decoder failure by trying a different software decoder once. If decoding still fails, the console identifies the video error.
+
+### NanoKVM Mobile 0.3.27 (37) and Comet Mobile 0.1.9 (11)
+
+- Double-tap or double-click the pan bar to zoom in. The picture uses 78% of the available height by default. Double-tap again to fit. Adjust **Double-tap zoom** in Settings or the console controls.
+- The pan bar starts with a quiet grip. Turn on **Show pan bar instructions** in Settings or the console controls for gesture tips.
+- In Comet, tap the mic beside the keyboard shortcut and confirm the destination. The waveform fills the pan area while you share. You can still drag, pinch and double-tap it. Tap the red stop button to end sharing. Hiding the bar keeps the waveform and stop button together in a floating control.
+
+### Comet Mobile 0.1.8 (10) device test
+
+- Send your phone microphone to the computer through the Comet USB microphone. Start in **Controls → Send microphone**. Tap **Mic live · Stop** to end sharing.
+- Keep Direct H.264 video and keyboard and mouse control running independently. Audio sharing starts off and stays off after reconnecting. Hardware testing on the GL-RM1 is pending.
+
+### NanoKVM Mobile 0.3.26 (36) and Comet Mobile 0.1.7 (8)
+
+- Send each tap immediately at its own position. Rapid taps and the start of a drag keep their targets when input queues up.
+- Keep the remote image visible while typing in landscape. Use **Extra keys** for shortcuts, with Ctrl and Alt first. A lost connection makes room for recovery actions.
+- Move **Add** above saved connections. Large text gets full-width connection buttons and more room for the address.
+- Review a pasted HTTPS address before filling the host and port. Fix invalid fields in place, sign in with the keyboard’s Go key and retry or edit unreachable connections.
+- Find **Fit view** and **Enter full screen** together in Controls. Open session details on demand. Review video choices without sideways scrolling and check the clipboard destination before sending.
+
+### NanoKVM Mobile 0.3.25 (35) and Comet Mobile 0.1.6 (7)
+
+- Show the first character the selected US or UK keyboard cannot type and its position. Edit the draft before sending.
+- Choose **Copy via remote browser** to keep unsupported characters in non-sensitive text. Review the address, type it into an empty remote address bar, then press Enter and copy the text from the page.
+- The address contains the entire draft. Browsers may keep it or send it to a search provider. This option is unavailable for clips Android marks sensitive.
+
+### NanoKVM Mobile 0.3.24 (34) and Comet Mobile 0.1.5 (6)
+
+- Add **Reconnect on launch** in Settings to open the last successful connection.
+- Keep the HDMI loss status visible while Comet reconnects.
+
+### NanoKVM Mobile 0.3.22 (32)
+
+- When Auto retries H.264 or switches to MJPEG, wait for the previous decoder to release the display surface. Closing the console cancels a pending fallback.
+
+### Comet Mobile 0.1.4 (5)
+
+- Keep Stop available during a reconnect if HDMI drops or returns before H.264 negotiation finishes.
+- Select an AVC decoder that supports the reported resolution. When HDMI returns with a new resolution in the same update, restart the decoder once.
+- Wait for retired decoders when closing the console, including decoders detached by a surface change.
+
+### NanoKVM Mobile 0.3.21 (31)
+
+- Build the existing adaptive console and NanoKVM appliance controls from the shared Android project. The dedicated phone-test app reports 0.3.21-dev.
+
+### Comet Mobile 0.1.3 (4)
+
+- First production-signed Comet build. It uses the same package and certificate as the existing device-test app so Android can update it in place.
+
+### Comet Mobile 0.1.2 (3)
+
+- Restore punctuation in connection status and accessibility messages found during the upgrade test.
+- Bring the RM1 video, keyboard, mouse, clipboard and reconnect implementation into the shared adaptive console. Device-test updates preserve the existing package, signing identity and saved-profile format.
+
+## [0.3.20] - 2026-11-21
+
+Android version code **30**. Includes the changes in the 0.3.18 and 0.3.19 drafts.
+
+- Dock console controls below the remote display when a tall window has room.
+  Fit controls to narrow panes and keep the video above a tabletop hinge.
+- Place Controls beside the video in book posture when both halves have room.
+  Release held remote input when opening Controls and restore console focus on close.
+- Edit connections beside the saved list in wide windows. Make full-size tool
+  dialogs easier to use on tablets and keep confirmation actions reachable.
+
+## [0.3.19] - 2026-11-20
+
+Android version code **29**. Includes the console and appliance improvements
+from the 0.3.18 draft.
+
+- Retry direct H.264 once in Auto mode if the first attempt shows no frame.
+  The new decoder waits for the previous one to release the video surface.
+  If the retry also times out, Auto switches to MJPEG.
+- During fallback, identify the transport that timed out and show that the
+  next stream is still starting. Reconnect the stream from the same banner.
+
+## [0.3.18] - 2026-11-20
+
+Android version code **28**.
+
+- Show when video is waiting for its first frame and put reconnect, sign-in
+  recovery, and disconnect near the console status. Retry an explicitly
+  selected MJPEG stream once when the first request delivers no frame.
+- Keep touch drags bound to the gesture that started them, improve physical
+  keyboard routing, and add the UK keyboard mappings for £ and ¬. Save keyboard
+  layout and pointer preferences.
+- Improve profile form validation, keyboard navigation, and Android Autofill.
+  Review pasted text before sending, including direct plain text from apps
+  that also copy HTML.
+- Keep offline update review available after canceling or rotating in Android's
+  file picker. Check for software updates independently of other Administration
+  settings and validate image URLs and Wake-on-LAN targets before review.
+- Group More Actions, improve terminal input and UTF-8 handling, and update
+  PicoClaw messages in place as replies arrive. Keep manual input blocked while
+  PicoClaw control ownership is unresolved.
+- Add a previewable local diagnostics report with connection timings and video
+  counters. The report excludes private addresses and credentials.
+
+Android 8.0 or later. The universal APK updates public v0.3.17 (build 27)
+using the existing production signing certificate.
+
+## [0.3.17] - 2026-11-20
+
+Android version code **27**.
+
+- Retry MJPEG fallback once if it times out before displaying its first frame.
+  A second timeout still offers **Reconnect stream**.
+- Keep H.264 frames in decoder order at startup and resume at a fresh keyframe
+  after a gap in the queued stream. This fixes a cause of garbled video.
+
+## [0.3.16] - 2026-11-18
+
+Android version code **26**.
+
+- Show a single reconnecting state with an animated link and controls to stop
+  or disconnect. Expired sessions prompt for sign-in again.
+- Clear the video warning on the first rendered frame and keep the fallback
+  reason in Video settings. Recover stalled video without reconnecting a
+  working keyboard and mouse connection.
+- Animate initial connection and show actual clipboard send progress around
+  the Stop action.
+- Preserve uppercase letters and shifted symbols from Android software
+  keyboards, including keyboards that send key events instead of text.
+
+## [0.3.15] - 2026-11-17
 
 Android version code **25**.
 

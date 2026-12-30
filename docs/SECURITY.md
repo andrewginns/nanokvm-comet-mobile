@@ -116,8 +116,8 @@ no retry or replay.
 
 The confirmation surface shows the destination, target keyboard layout, total
 size, chunk count, unsupported-character warnings, and a bounded multiline
-editor. Editing recalculates this review; only an explicit Send types the
-edited content. Empty or oversized edits cannot be sent. Sensitive text stays
+editor. Editing recalculates this review. Direct Send requires a non-empty,
+in-bounds draft that maps completely to the selected layout. Sensitive text stays
 hidden until revealed, and editor drafts are memory-only and cleared with the
 review on dismissal, recreation, backgrounding, or session change. The remote
 keyboard is suspended while this local editor is open. Pasted line breaks are emitted as
@@ -125,6 +125,15 @@ Shift+Enter. Multiline IME commits use the same normalization, overall bound,
 chunk plan, and safer line-break mapping because Android does not reliably
 identify their source. Physical Enter and editor-action Enter remain unchanged,
 and the remote application ultimately decides how Shift+Enter behaves.
+
+For unsupported characters, the user can separately review a plain-text
+browser address. The app encodes the normalized draft as UTF-8 with a fixed
+`data:text/plain;charset=utf-8;base64,` prefix and no line wrapping. This
+option excludes sensitive clips, malformed UTF-16, leading byte order marks,
+other control characters and addresses above the retained byte limit. Only
+**Send address** submits the displayed address through the same session-bound
+typing path. The app never opens the address or appends Enter. The browser
+may retain or disclose the address, which contains the entire draft.
 
 Paced typing and held HID state have one owner and an explicit cancellation
 path. Backgrounding, disconnect, reconnect, destination change, transport
@@ -207,9 +216,10 @@ preview flow. The app owns no deep links, WebViews, PendingIntents, services,
 content providers, background workers, or notifications.
 
 The user-relevant permissions are Internet access, connectivity state, Android
-17 local-network access, and biometric/device-credential prompting. Local-
-network permission is requested only after Connect; denial starts no network
-work and revocation tears down the session and pending secrets. WebRTC uses
+17 local-network access, and biometric/device-credential prompting. Manual
+connections and opt-in launch reconnects use the same local-network permission
+and certificate checks. Denying permission prevents network access. Revocation
+tears down the session and pending secrets. WebRTC uses
 connectivity and interface metadata but adds no location, storage, camera,
 microphone, notification, or background-service permission.
 

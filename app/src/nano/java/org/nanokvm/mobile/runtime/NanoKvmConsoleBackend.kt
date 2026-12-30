@@ -8,7 +8,6 @@ import android.view.Surface
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.security.cert.CertificateException
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -50,12 +49,12 @@ import org.nanokvm.protocol.AbsoluteMouseReport
 import org.nanokvm.protocol.ApiResponseException
 import org.nanokvm.protocol.AuthenticationExpiredException
 import org.nanokvm.protocol.CertificateFingerprint
-import org.nanokvm.protocol.CertificateInspection
 import org.nanokvm.protocol.CertificateTrustSource as ProtocolCertificateTrustSource
 import org.nanokvm.protocol.CommittedTextLineBreakMode
 import org.nanokvm.protocol.EndpointTrustPreflight
 import org.nanokvm.protocol.EndpointTrustPreflightResult
 import org.nanokvm.protocol.GpioAction
+import org.nanokvm.protocol.HidCharacterMapper
 import org.nanokvm.protocol.HidKeyboardReport
 import org.nanokvm.protocol.HidModifier
 import org.nanokvm.protocol.HidTextEditResult
@@ -105,6 +104,7 @@ import org.nanokvm.protocol.TrustPreflightRejection
 import org.nanokvm.video.H264FrameDropReason
 import org.nanokvm.video.H264DecoderConfig
 import org.nanokvm.video.NanoKvmVideoConfig
+import org.nanokvm.video.NanoKvmVideoFailureReason
 import org.nanokvm.video.NanoKvmVideoListener
 import org.nanokvm.video.NanoKvmVideoPreference
 import org.nanokvm.video.NanoKvmWebRtcRuntime
@@ -118,7 +118,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     private val reconnectPolicy: ReconnectPolicy,
     private val webRtcRuntimeProvider: WebRtcRuntimeProvider? = null,
     private val pacedPasteSender: PacedPasteSender = InputSocketPacedPasteSender,
-) : ConsoleBackend,
+) : ConsoleBackend, NanoKvmApplianceControls,
     Phase3Controls,
     AdministrationControls,
     OperatorControls,
@@ -134,7 +134,16 @@ internal class NanoKvmConsoleBackend internal constructor(
 
     private val mutableSession = MutableStateFlow(BackendSession())
     override val session: StateFlow<BackendSession> = mutableSession.asStateFlow()
+    private val desktop = object : DesktopControls {
+        override fun available(session: BackendSession) =
+            session.connection == ConnectionState.Connected && session.videoFirstFrameMillis != null &&
+                session.status !is ConsoleMessage.ConnectingVideo
+
+        override fun send(destination: ApprovedCoreDestination, request: DesktopRequest, layout: KeyboardLayout) =
+            sendDesktop(destination, request, layout)
+    }
     override val features = ConsoleFeatureBundle(
+        desktop = desktop,
         core = this,
         phase3 = this,
         administration = this,
@@ -203,6 +212,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     private var phase3ActionJob: Job? = null
     private var phase3TransferPollJob: Job? = null
     private var administrationRefreshJob: Job? = null
+    private var administrationUpdatesJob: Job? = null
     private var administrationActionJob: Job? = null
     private var operatorScriptRefreshJob: Job? = null
     private var operatorActionJob: Job? = null
@@ -216,12 +226,14 @@ internal class NanoKvmConsoleBackend internal constructor(
     private val pasteOperations = PasteOperationTracker()
     private var activePaste: ActivePasteOperation? = null
     private var queuedKeyboardTail: Job? = null
+    private var desktopGeneration = 0L
+    private var desktopVideoStreaming = false
     private var activeConnectJob: Job? = null
     private var video: NanoKvmVideoSession? = null
     private var activeVideoListener: SessionBoundVideoListener? = null
     private var surface: Surface? = null
     @Volatile private var foreground = true
-    @Volatile private var phase3SurfaceVisible = false
+    @Volatile private var phase3Surface: Phase3Surface? = null
     @Volatile private var administrationSurfaceVisible = false
     @Volatile private var operatorSurfaceVisible = false
     @Volatile private var picoClawSurfaceVisible = false
@@ -235,6 +247,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     private var lastAbsoluteY = 0
     private var usedAbsoluteMouse = false
     @Volatile private var videoSettings = VideoSettings()
+    private var videoStartupNanos: Long? = null
     private var renderedFrameWindowStartNanos = 0L
     private var renderedFramesInWindow = 0
     private var sessionGenerationCounter = 0L
@@ -318,6 +331,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                 mutableSession.value = BackendSession(connection = ConnectionState.Failed)
                 return ConnectOutcome.Failed(ConnectionFailure.InvalidAddress, false)
             }
+        val trustStarted = System.nanoTime()
         when (val trust = performTrustPreflight(endpoint, request.acceptedCertificateSha256)) {
             is TrustPreflightOutcome.CertificateReviewRequired -> {
                 mutableSession.value = BackendSession(connection = ConnectionState.Disconnected)
@@ -329,6 +343,7 @@ internal class NanoKvmConsoleBackend internal constructor(
             }
             is TrustPreflightOutcome.Trusted -> Unit
         }
+        val trustMillis = (System.nanoTime() - trustStarted) / 1_000_000
         mutableSession.update {
             it.copy(status = ConsoleMessage.AuthenticatingDestination(request.profile.authority))
         }
@@ -345,12 +360,10 @@ internal class NanoKvmConsoleBackend internal constructor(
         var pendingInput: NanoKvmInputSocket? = null
         var inputFailureStatus: Int? = null
         return try {
+            val loginStarted = System.nanoTime()
             val token = createdClient.api.login(request.profile.username, request.password)
-            val probeStartedAt = System.nanoTime()
+            val discoveryStarted = System.nanoTime()
             val probe = createdClient.api.probeCapabilities()
-            val discoveryElapsedMs = ((System.nanoTime() - probeStartedAt) / 1_000_000L)
-                .coerceAtMost(Int.MAX_VALUE.toLong())
-                .toInt()
             val info = (probe.vmInfo as? NanoKvmProbeResult.Supported)?.value
                 // VM information is the compatibility gate, so an inconclusive optional probe is
                 // retried as a required read and allowed to fail the connection with its real error.
@@ -365,6 +378,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                 )
             }
 
+            val inputStarted = System.nanoTime()
             val createdInput = createdClient.newInputSocket()
             pendingInput = createdInput
             createdInput.connect()
@@ -389,7 +403,11 @@ internal class NanoKvmConsoleBackend internal constructor(
             )
             val hardware = (probe.hardware as? NanoKvmProbeResult.Supported)?.value
             val gpio = (probe.gpio as? NanoKvmProbeResult.Supported)?.value
-            synchronized(stateLock) {
+            val connectJob = currentCoroutineContext()[Job]
+            val binding = synchronized(stateLock) {
+                if (closed || !foreground || activeConnectJob !== connectJob || connectJob?.isActive == false) {
+                    throw CancellationException("Connect was stopped")
+                }
                 val generation = ++sessionGenerationCounter
                 authenticatedSession = createdSession
                 input = createdInput
@@ -398,7 +416,12 @@ internal class NanoKvmConsoleBackend internal constructor(
                     connection = ConnectionState.Connected,
                     sessionGeneration = generation,
                     streamLabel = VideoStreamDescriptor.DirectH264,
-                    roundTripMs = discoveryElapsedMs,
+                    connectionTiming = ConsoleConnectionTiming(
+                        backendTrustMillis = trustMillis,
+                        loginMillis = (discoveryStarted - loginStarted) / 1_000_000,
+                        capabilityReadsMillis = (inputStarted - discoveryStarted) / 1_000_000,
+                        inputConnectMillis = (System.nanoTime() - inputStarted) / 1_000_000,
+                    ),
                     deviceStatus = info.toNanoKvmDeviceStatus(hardware, gpio),
                     supportsManualResolution = createdSession.supportsManualResolution,
                     capabilities = probe.capabilities,
@@ -407,10 +430,11 @@ internal class NanoKvmConsoleBackend internal constructor(
                     status = ConsoleMessage.ConnectedToNanoKvm,
                 )
                 openCommandAcceptanceLocked()
+                NanoKvmSessionBinding(createdSession.profileId, createdSession.authority, generation)
             }
             pendingInput = null
             activateOfflineUpdateGatewayIfCurrent()
-            monitorInput(createdInput, checkNotNull(currentMjpegFrameDetectionBinding()))
+            monitorInput(createdInput, binding)
             monitorApplianceStatus(createdSession)
             startVideoIfReadyLocked(token)
             startPhase3SurfaceWorkIfNeeded()
@@ -451,6 +475,24 @@ internal class NanoKvmConsoleBackend internal constructor(
     }
 
     override fun reconnect() {
+        val (binding, videoToRestart) = synchronized(stateLock) {
+            currentSessionBindingLocked() to video
+        }
+        if (binding != null) {
+            if (videoToRestart != null) {
+                restartVideo(videoToRestart)
+            } else {
+                scope.launch {
+                    lifecycleMutex.withLock {
+                        val stillMissing = synchronized(stateLock) {
+                            currentSessionBindingLocked() == binding && video == null
+                        }
+                        if (stillMissing) startVideoIfReadyLocked()
+                    }
+                }
+            }
+            return
+        }
         scheduleReconnect(
             ReconnectFailure(IOException("Manual reconnect requested")),
             immediateFirstAttempt = true,
@@ -467,9 +509,6 @@ internal class NanoKvmConsoleBackend internal constructor(
             mutableSession.value = mutableSession.value.copy(
                 connection = ConnectionState.Failed,
                 status = ConsoleMessage.ReconnectCancelled,
-                reconnectAttempt = null,
-                reconnectMaximumAttempts = null,
-                nextReconnectDelayMillis = null,
             )
             job
         }
@@ -481,12 +520,23 @@ internal class NanoKvmConsoleBackend internal constructor(
         }
     }
 
-    override fun setForeground(isForeground: Boolean) {
+    override fun setForeground(isForeground: Boolean, abandonConnection: Boolean) {
         var connectToCancel: Job? = null
+        var abandonedSession: AuthenticatedNanoKvmSession? = null
+        var abandonedGeneration: Long? = null
         val changed = synchronized(stateLock) {
             val value = foreground != isForeground
             foreground = isForeground
-            if (!isForeground) connectToCancel = activeConnectJob
+            if (!isForeground) {
+                connectToCancel = activeConnectJob
+                if (value && abandonConnection) {
+                    abandonedSession = authenticatedSession
+                    if (abandonedSession != null) {
+                        abandonedGeneration = mutableSession.value.sessionGeneration
+                        authenticatedSession = null
+                    }
+                }
+            }
             value
         }
         if (!changed) return
@@ -501,10 +551,12 @@ internal class NanoKvmConsoleBackend internal constructor(
         controlGate.invalidate()
         cancelReconnectJob()
         connectToCancel?.cancel(CancellationException("App moved to background"))
+        abandonedSession?.close()
         releaseAllInput()
         val administrationJobs = synchronized(stateLock) {
             listOfNotNull(
                 administrationRefreshJob.also { administrationRefreshJob = null },
+                administrationUpdatesJob.also { administrationUpdatesJob = null },
                 administrationActionJob.also { administrationActionJob = null },
             )
         }
@@ -515,20 +567,20 @@ internal class NanoKvmConsoleBackend internal constructor(
             cancelPasteAndJoin(userInitiated = false)
             lifecycleMutex.withLock {
                 // Ignore an older lifecycle callback that ran after a newer foreground change.
-                if (closed || foreground != isForeground) return@withLock
-                if (connectToCancel != null) {
+                val stillAbandoned = abandonedGeneration != null && synchronized(stateLock) {
+                    authenticatedSession == null && mutableSession.value.sessionGeneration == abandonedGeneration
+                }
+                if (closed || (!stillAbandoned && (foreground || abandonedGeneration != null))) return@withLock
+                if (stillAbandoned || connectToCancel != null) {
                     cleanupSessionLocked(forgetClient = true)
                 } else if (client != null) {
                     stopStreamingLocked()
                 }
                 mutableSession.update {
-                    it.copy(
+                    if (it.status == ConsoleMessage.AuthenticationExpired) it else it.copy(
                         connection = ConnectionState.Disconnected,
                         status = ConsoleMessage.PausedInBackground,
                         lastActionFeedback = null,
-                        reconnectAttempt = null,
-                        reconnectMaximumAttempts = null,
-                        nextReconnectDelayMillis = null,
                     )
                 }
             }
@@ -548,7 +600,10 @@ internal class NanoKvmConsoleBackend internal constructor(
 
     override fun detachVideoSurface(surface: Surface) {
         synchronized(stateLock) {
-            if (this.surface === surface) this.surface = null
+            if (this.surface === surface) {
+                this.surface = null
+                desktopGeneration++
+            }
         }
         scope.launch {
             lifecycleMutex.withLock {
@@ -613,6 +668,45 @@ internal class NanoKvmConsoleBackend internal constructor(
                 deltaY = deltaY,
             ),
         )
+    }
+
+    override fun pressAbsolute(x: Int, y: Int, button: MouseButton) {
+        queueAbsolutePress(x, y, button, release = false)
+    }
+
+    override fun clickAbsolute(x: Int, y: Int, button: MouseButton) {
+        queueAbsolutePress(x, y, button, release = true)
+    }
+
+    private fun queueAbsolutePress(x: Int, y: Int, button: MouseButton, release: Boolean) {
+        // Hover can run ahead of queued commands. Keep the position and button together
+        // for both a complete click and the initial press of a drag.
+        queueKeyboardCommandAfterPaste {
+            val socket: NanoKvmInputSocket
+            val held: Set<MouseButton>
+            synchronized(stateLock) {
+                if (!acceptingCommands) return@queueKeyboardCommandAfterPaste
+                socket = input ?: return@queueKeyboardCommandAfterPaste
+                lastAbsoluteX = x.coerceIn(0, AbsoluteMouseReport.MAX_COORDINATE)
+                lastAbsoluteY = y.coerceIn(0, AbsoluteMouseReport.MAX_COORDINATE)
+                usedAbsoluteMouse = true
+                held = pressedMouseButtons.toSet()
+            }
+            val resting = AbsoluteMouseReport.create(held.toProtocolButtons(), x, y)
+            if (!socket.sendMouse(resting)) return@queueKeyboardCommandAfterPaste
+            val pressed = AbsoluteMouseReport.create((held + button).toProtocolButtons(), x, y)
+            if (release) {
+                try {
+                    socket.sendMouse(pressed)
+                } finally {
+                    socket.sendMouse(resting)
+                }
+            } else if (socket.sendMouse(pressed)) {
+                synchronized(stateLock) {
+                    if (input === socket && acceptingCommands) pressedMouseButtons += button
+                }
+            }
+        }
     }
 
     override fun mouseButton(button: MouseButton, pressed: Boolean) {
@@ -693,6 +787,60 @@ internal class NanoKvmConsoleBackend internal constructor(
         }
     }
 
+    /** Take a snapshot of the approved connection before joining the ordinary HID queue.
+     * The queue serialises the complete command with keyboard, click and paste work. A video
+     * interruption or explicit input release also retires pending keys within a live socket. */
+    private fun sendDesktop(
+        destination: ApprovedCoreDestination,
+        request: DesktopRequest,
+        layout: KeyboardLayout,
+    ): Boolean {
+        val command = DesktopCommand.prepare(request, layout) ?: return false
+        val socket: NanoKvmInputSocket
+        val epoch: Long
+        val owner: Long
+        synchronized(stateLock) {
+            socket = input ?: return false
+            if (!canSendDesktopLocked(destination, socket) || activePaste != null) return false
+            epoch = commandAcceptanceEpoch
+            owner = desktopGeneration
+        }
+
+        fun send(modifiers: Set<HidModifier>, keys: List<HidUsage>): Boolean = synchronized(stateLock) {
+            if (epoch != commandAcceptanceEpoch || owner != desktopGeneration ||
+                !canSendDesktopLocked(destination, socket)
+            ) return@synchronized false
+            // NanoKVM accepts a complete boot report followed by an all-keys release. Neither
+            // half of the pair may be retried as a new shortcut, even on a partial send.
+            val sent = try {
+                socket.sendKeyboardChord(modifiers, keys)
+            } catch (_: Exception) {
+                false
+            }
+            if (!sent) {
+                desktopGeneration++
+                runCatching { socket.sendKeyboard(HidKeyboardReport.released()) }
+            }
+            sent
+        }
+
+        return queueKeyboardCommandAfterPaste {
+            command.execute(
+                chord = { chord ->
+                    send(chord.mapNotNull { it.toModifier() }.toSet(), chord.mapNotNull { it.toUsage() })
+                },
+                stroke = { stroke -> send(stroke.modifiers, listOf(stroke.usage)) },
+            )
+        } != null
+    }
+
+    private fun canSendDesktopLocked(destination: ApprovedCoreDestination, socket: NanoKvmInputSocket): Boolean {
+        check(Thread.holdsLock(stateLock))
+        return desktopVideoStreaming && input === socket && socket.state.value is InputConnectionState.Connected &&
+            currentSessionBindingLocked()?.let(destination::matches) == true &&
+            desktop.available(mutableSession.value) && pressedMouseButtons.isEmpty() && keyboardState.isIdle()
+    }
+
     override fun typeCommittedText(text: String, layout: KeyboardLayout) {
         if (text.isEmpty()) return
         val payload = when (
@@ -718,16 +866,11 @@ internal class NanoKvmConsoleBackend internal constructor(
                 heldModifiers = keyboardState.modifiersSnapshot()
             }
             val activeSocket = socket ?: return@queueKeyboardCommandAfterPaste
-            var unsupportedCount = 0
-            for (chunk in payload.textChunks()) {
-                val result = activeSocket.sendCommittedText(
-                    text = chunk,
-                    layout = layout.toProtocolLayout(),
-                    heldModifiers = heldModifiers,
-                    lineBreakMode = CommittedTextLineBreakMode.SHIFT_ENTER,
-                )
-                unsupportedCount += result.unsupported.size
-                if (result.connectionLost) break
+            val chunks = payload.textChunks()
+            val protocolLayout = layout.toProtocolLayout()
+            val lineBreakMode = CommittedTextLineBreakMode.SHIFT_ENTER
+            val unsupportedCount = chunks.sumOf { chunk ->
+                HidCharacterMapper.mapText(chunk, protocolLayout, lineBreakMode).unsupported.size
             }
             if (unsupportedCount > 0) {
                 mutableSession.update {
@@ -737,6 +880,16 @@ internal class NanoKvmConsoleBackend internal constructor(
                         ),
                     )
                 }
+                return@queueKeyboardCommandAfterPaste
+            }
+            for (chunk in chunks) {
+                val result = activeSocket.sendCommittedText(
+                    text = chunk,
+                    layout = protocolLayout,
+                    heldModifiers = heldModifiers,
+                    lineBreakMode = lineBreakMode,
+                )
+                if (result.connectionLost) break
             }
         }
     }
@@ -852,14 +1005,16 @@ internal class NanoKvmConsoleBackend internal constructor(
         if (queued == null) context?.invalidate()
     }
 
-    override fun tapKey(key: RemoteKey, context: RemoteTextEditContext) {
+    override fun tapKey(key: RemoteKey, context: RemoteTextEditContext, shifted: Boolean) {
         if (!context.isValid) return
         val queued = queueKeyboardCommandAfterPaste(
             onEpochRejected = context::invalidate,
         ) {
             synchronized(stateLock) {
                 if (!context.isValid) return@synchronized
-                val pressed = runCatching { keyNow(key, true) }.getOrDefault(false)
+                // A toolbar repeat must never release a key held on a physical keyboard.
+                if (key.toUsage()?.let(keyboardState::isPressed) == true) return@synchronized
+                val pressed = runCatching { keyNow(key, true, shifted) }.getOrDefault(false)
                 // Once the down may have been sent, always attempt its release even if the UI
                 // invalidates the context during that send.
                 val released = runCatching { keyNow(key, false) }.getOrDefault(false)
@@ -869,7 +1024,7 @@ internal class NanoKvmConsoleBackend internal constructor(
         if (queued == null) context.invalidate()
     }
 
-    private fun keyNow(key: RemoteKey, pressed: Boolean): Boolean {
+    private fun keyNow(key: RemoteKey, pressed: Boolean, shifted: Boolean = false): Boolean {
         val socket: NanoKvmInputSocket?
         val report: HidKeyboardReport
         synchronized(stateLock) {
@@ -883,24 +1038,30 @@ internal class NanoKvmConsoleBackend internal constructor(
                 usage != null -> keyboardState.release(usage)
                 else -> Unit
             }
-            report = keyboardState.snapshot()
+            report = if (shifted && HidModifier.RIGHT_SHIFT !in keyboardState.modifiersSnapshot()) {
+                keyboardState.snapshotWithModifiers(setOf(HidModifier.LEFT_SHIFT))
+            } else {
+                keyboardState.snapshot()
+            }
         }
         return socket?.sendKeyboard(report) == true
     }
 
     override fun releaseAllInput() {
+        // Retire an active launch immediately. Commands queued after this release may proceed.
+        synchronized(stateLock) { desktopGeneration++ }
         queueKeyboardCommandAfterPaste {
-            releaseAllInputNow()
+            releaseAllInputNow(retireDesktop = false)
         }
     }
 
     override fun updateVideo(settings: VideoSettings) {
         scope.launch {
             lifecycleMutex.withLock {
-                val activeSession = synchronized(stateLock) {
-                    if (currentSessionBindingLocked() == null) null else authenticatedSession
+                val (binding, activeSession) = synchronized(stateLock) {
+                    currentSessionBindingLocked() to authenticatedSession
                 }
-                if (activeSession == null) {
+                if (binding == null || activeSession == null) {
                     mutableSession.update {
                         it.withActionFeedback(ConsoleMessage.ConnectBeforeChangingVideoSettings)
                     }
@@ -908,14 +1069,19 @@ internal class NanoKvmConsoleBackend internal constructor(
                 }
                 mutableSession.update { it.withActionFeedback(ConsoleMessage.ApplyingVideoSettings) }
                 try {
-                    val appliedSettings = activeSession.console.applyVideoSettings(
-                        settings,
-                        activeSession.supportsManualResolution,
-                    )
+                    val transportOnly = videoSettings.transportPreference != settings.transportPreference &&
+                        videoSettings.copy(transportPreference = settings.transportPreference) == settings
+                    val appliedSettings = if (transportOnly) {
+                        settings
+                    } else {
+                        activeSession.console.applyVideoSettings(settings, activeSession.supportsManualResolution)
+                    }
                     videoSettings = appliedSettings
                     closeVideoAndAwaitDecoderReleaseLocked()
                     forgetVideoSurfaceLocked()
                     mutableSession.update { it.withAppliedVideoSettings(appliedSettings) }
+                } catch (_: AuthenticationExpiredException) {
+                    expireAuthenticatedSession(binding)
                 } catch (error: Throwable) {
                     if (error is CancellationException) throw error
                     mutableSession.update {
@@ -972,9 +1138,9 @@ internal class NanoKvmConsoleBackend internal constructor(
         requestPasteCancellation(userInitiated = true)
     }
 
-    override fun setPhase3SurfaceVisible(visible: Boolean) {
-        phase3SurfaceVisible = visible
-        if (visible) {
+    override fun setPhase3Surface(surface: Phase3Surface?) {
+        phase3Surface = surface
+        if (surface != null) {
             startPhase3SurfaceWorkIfNeeded()
         } else {
             val jobs = synchronized(stateLock) {
@@ -1304,6 +1470,7 @@ internal class NanoKvmConsoleBackend internal constructor(
             val jobs = synchronized(stateLock) {
                 listOfNotNull(
                     administrationRefreshJob.also { administrationRefreshJob = null },
+                    administrationUpdatesJob.also { administrationUpdatesJob = null },
                     administrationActionJob.also { administrationActionJob = null },
                 )
             }
@@ -1320,6 +1487,10 @@ internal class NanoKvmConsoleBackend internal constructor(
 
     override fun refreshAdministration() {
         startAdministrationRefreshIfPossible()
+    }
+
+    override fun refreshAdministrationUpdates() {
+        startAdministrationUpdateCheck()
     }
 
     override fun setAdministrationPreviewUpdates(
@@ -1770,7 +1941,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     override fun uploadOperatorScript(
         destination: ApprovedOperatorDestination,
         request: OperatorScriptUploadRequest,
-    ) {
+    ): Boolean {
         val accepted = beginOperatorAction(
             destination = destination,
             action = OperatorNotice.Action.UploadScript,
@@ -1782,6 +1953,7 @@ internal class NanoKvmConsoleBackend internal constructor(
             refreshOperatorScriptsAfterMutation(binding, gateway)
         }
         if (!accepted) request.clear()
+        return accepted
     }
 
     override fun runOperatorScript(
@@ -2294,31 +2466,29 @@ internal class NanoKvmConsoleBackend internal constructor(
         expectedBinding: NanoKvmSessionBinding? = null,
     ) {
         if (failure.cause is CancellationException) return
+        val binding = expectedBinding ?: synchronized(stateLock) {
+            authenticatedSessionBindingLocked()
+        } ?: return
         if (failure.isAuthenticationExpiry()) {
-            expectedBinding?.let(::expireAuthenticatedSession)
+            expireAuthenticatedSession(binding)
             return
         }
-        if (!closeCommandAcceptanceBarrier(expectedBinding)) return
+        if (!closeCommandAcceptanceBarrier(binding)) return
         if (failure.disposition() == ReconnectFailureDisposition.TERMINAL) {
-            if (expectedBinding == null) {
-                publishTerminalFailure(failure)
-            } else {
-                publishTerminalFailureWhenBindingStillCurrent(expectedBinding, failure)
-            }
+            publishTerminalFailureWhenBindingStillCurrent(binding, failure)
             return
         }
         val created = synchronized(stateLock) {
             if (
-                closed || !foreground || client == null || reconnectJob?.isActive == true ||
-                (expectedBinding != null &&
-                    !matchesAuthenticatedSessionBindingLocked(expectedBinding))
+                !foreground || client == null || reconnectJob != null ||
+                !matchesAuthenticatedSessionBindingLocked(binding)
             ) {
                 return
             }
             scope.launch(start = CoroutineStart.LAZY) {
                 val self = checkNotNull(currentCoroutineContext()[Job])
                 try {
-                    runReconnectPolicy(immediateFirstAttempt, expectedBinding, self)
+                    runReconnectPolicy(immediateFirstAttempt, binding, self)
                 } finally {
                     synchronized(stateLock) {
                         if (reconnectJob === self) reconnectJob = null
@@ -2350,19 +2520,16 @@ internal class NanoKvmConsoleBackend internal constructor(
 
     private suspend fun runReconnectPolicy(
         immediateFirstAttempt: Boolean,
-        expectedBinding: NanoKvmSessionBinding?,
+        binding: NanoKvmSessionBinding,
         reconnectRun: Job,
     ) {
         cancelPasteAndJoin(userInitiated = false)
         val prepared = lifecycleMutex.withLock {
-            if (
-                !isReconnectRunCurrent(reconnectRun) || closed || !foreground || client == null ||
-                (expectedBinding != null && !synchronized(stateLock) {
-                    matchesAuthenticatedSessionBindingLocked(expectedBinding)
-                })
-            ) {
-                return@withLock false
+            val isCurrent = synchronized(stateLock) {
+                isReconnectRunCurrentLocked(reconnectRun) && foreground && client != null &&
+                    matchesAuthenticatedSessionBindingLocked(binding)
             }
+            if (!isCurrent) return@withLock false
             // This is serialized with connect/replacement ownership. A late failure cannot clear
             // feature owners installed by a newer binding after its initial callback check.
             invalidateSessionFeatureSet()
@@ -2370,7 +2537,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                 if (!isReconnectRunCurrentLocked(reconnectRun)) return@withLock false
                 mutableSession.value = mutableSession.value.copy(
                     connection = ConnectionState.Reconnecting,
-                    status = ConsoleMessage.PreparingToReconnect,
+                    status = null,
                 )
             }
             stopStreamingLocked()
@@ -2388,76 +2555,28 @@ internal class NanoKvmConsoleBackend internal constructor(
 
         val result = reconnectPolicy.execute(
             immediateFirstAttempt = immediateFirstAttempt,
-            onWaiting = { progress ->
-                val delaySeconds = ((progress.delayMillis + 999L) / 1_000L)
-                    .coerceAtMost(Int.MAX_VALUE.toLong())
-                    .toInt()
-                synchronized(stateLock) {
-                    if (isReconnectRunCurrentLocked(reconnectRun)) {
-                        mutableSession.value = mutableSession.value.copy(
-                            connection = ConnectionState.Reconnecting,
-                            status = if (progress.delayMillis == 0L) {
-                                ConsoleMessage.ReconnectAttempt(
-                                    progress.attempt,
-                                    progress.maximumAttempts,
-                                )
-                            } else {
-                                ConsoleMessage.ReconnectAttemptDelayed(
-                                    progress.attempt,
-                                    progress.maximumAttempts,
-                                    delaySeconds,
-                                )
-                            },
-                            reconnectAttempt = progress.attempt,
-                            reconnectMaximumAttempts = progress.maximumAttempts,
-                            nextReconnectDelayMillis = progress.delayMillis,
-                        )
-                    }
-                }
-            },
             attempt = { reconnectInputOnce(reconnectRun) },
         )
 
         if (!isReconnectRunCurrent(reconnectRun)) return
-        when (result) {
-            ReconnectRunResult.Connected -> Unit
-            is ReconnectRunResult.Terminal -> if (result.failure.isAuthenticationExpiry()) {
-                if (isReconnectRunCurrent(reconnectRun)) {
-                    expectedBinding?.let(::expireAuthenticatedSession)
-                }
+        if (result is ReconnectResult.Failed) {
+            if (result.failure.isAuthenticationExpiry()) {
+                expireAuthenticatedSession(binding)
             } else {
                 synchronized(stateLock) {
                     if (!isReconnectRunCurrentLocked(reconnectRun)) return
                     mutableSession.value = mutableSession.value.copy(
                         connection = ConnectionState.Failed,
-                        status = ConsoleMessage.ConnectionFailed(
-                            result.failure.toConnectionFailure(),
-                        ),
-                        reconnectAttempt = null,
-                        reconnectMaximumAttempts = null,
-                        nextReconnectDelayMillis = null,
+                        status = ConsoleMessage.ConnectionFailed(result.failure.toConnectionFailure()),
                     )
                 }
-            }
-            is ReconnectRunResult.Exhausted -> synchronized(stateLock) {
-                if (!isReconnectRunCurrentLocked(reconnectRun)) return
-                mutableSession.value = mutableSession.value.copy(
-                    connection = ConnectionState.Failed,
-                    status = ConsoleMessage.ReconnectStopped(
-                        result.attempts,
-                        result.failure.toConnectionFailure(),
-                    ),
-                    reconnectAttempt = null,
-                    reconnectMaximumAttempts = null,
-                    nextReconnectDelayMillis = null,
-                )
             }
         }
     }
 
     private suspend fun reconnectInputOnce(
         reconnectRun: Job,
-    ): ReconnectAttemptResult = lifecycleMutex.withLock {
+    ): ReconnectResult = lifecycleMutex.withLock {
         if (!isReconnectRunCurrent(reconnectRun) || closed || !foreground) {
             throw CancellationException("Reconnect is no longer applicable")
         }
@@ -2493,13 +2612,14 @@ internal class NanoKvmConsoleBackend internal constructor(
                         administration = AdministrationUiState(available = true),
                         pasteProgress = null,
                         status = null,
-                        lastActionFeedback = null,
-                        reconnectAttempt = null,
-                        reconnectMaximumAttempts = null,
-                        nextReconnectDelayMillis = null,
+                        lastActionFeedback = it.lastActionFeedback?.takeIf { feedback ->
+                            feedback.content is ConsoleMessage.AdministrationReconnectResult
+                        },
                     )
                 }
                 openCommandAcceptanceLocked()
+                // Future input failures belong to the replacement generation.
+                reconnectJob = null
             }
             pendingInput = null
             activateOfflineUpdateGatewayIfCurrent()
@@ -2510,11 +2630,11 @@ internal class NanoKvmConsoleBackend internal constructor(
             startAdministrationSurfaceWorkIfNeeded()
             startOperatorSurfaceWorkIfNeeded()
             startPicoClawSurfaceWorkIfNeeded()
-            ReconnectAttemptResult.Connected
+            ReconnectResult.Connected
         } catch (error: Throwable) {
             pendingInput?.close()
             if (error is CancellationException) throw error
-            ReconnectAttemptResult.Failed(ReconnectFailure(error, failureStatus))
+            ReconnectResult.Failed(ReconnectFailure(error, failureStatus))
         }
     }
 
@@ -2547,6 +2667,21 @@ internal class NanoKvmConsoleBackend internal constructor(
             } else {
                 activeVideoListener = boundListener
                 video = created
+                renderedFrameWindowStartNanos = 0L
+                renderedFramesInWindow = 0
+                videoStartupNanos = System.nanoTime()
+                mutableSession.update {
+                    it.copy(
+                        status = null,
+                        framesPerSecond = null,
+                        videoFirstFrameMillis = null,
+                        droppedFrames = 0L,
+                        droppedBeforeFirstFrame = 0L,
+                        lastVideoFallback = null,
+                        videoStallEvents = 0L,
+                        mjpegStartupTimeouts = 0L,
+                    )
+                }
                 if (config.preference == NanoKvmVideoPreference.MJPEG) {
                     created.startMjpeg(config)
                 } else {
@@ -2558,6 +2693,20 @@ internal class NanoKvmConsoleBackend internal constructor(
         if (!accepted) {
             boundListener.invalidate()
             created.closeAndAwaitDecoderRelease().awaitCompletion()
+        }
+    }
+
+    private fun restartVideo(expectedVideo: NanoKvmVideoSession) {
+        scope.launch {
+            lifecycleMutex.withLock {
+                val current = synchronized(stateLock) {
+                    video === expectedVideo && currentSessionBindingLocked() != null
+                }
+                if (!current) return@withLock
+                closeVideoAndAwaitDecoderReleaseLocked()
+                forgetVideoSurfaceLocked()
+                mutableSession.update { it.copy(videoSurfaceGeneration = it.videoSurfaceGeneration + 1) }
+            }
         }
     }
 
@@ -2598,11 +2747,17 @@ internal class NanoKvmConsoleBackend internal constructor(
             var backoffState = applianceStatusPollingBackoff.initialState
             while (isActive && authenticatedSession === activeSession) {
                 delay(applianceStatusPollingBackoff.delayMillis(backoffState))
+                val binding = synchronized(stateLock) {
+                    if (authenticatedSession === activeSession) authenticatedSessionBindingLocked() else null
+                } ?: return@launch
                 val startedAt = System.nanoTime()
                 val gpio = try {
                     activeSession.console.gpioStatus()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
+                } catch (_: AuthenticationExpiredException) {
+                    if (expireAuthenticatedSession(binding)) return@launch
+                    continue
                 } catch (_: Throwable) {
                     backoffState = applianceStatusPollingBackoff.afterFailure(backoffState)
                     continue
@@ -2683,8 +2838,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                         ConnectionFailure.CertificateHostnameMismatch(endpoint.baseUrl.host)
                     TrustPreflightRejection.CERTIFICATE_DATE_INVALID ->
                         ConnectionFailure.CertificateDateInvalid
-                    TrustPreflightRejection.INSPECTION_FAILED ->
-                        ConnectionFailure.CertificateInspectionFailed
+                    TrustPreflightRejection.INSPECTION_FAILED -> rejectionCause.toInspectionFailure()
                 }
                 TrustPreflightOutcome.Failed(
                     failure = failure,
@@ -2716,8 +2870,11 @@ internal class NanoKvmConsoleBackend internal constructor(
     private fun beginVideoCloseLocked(): CompletableFuture<Unit>? {
         activeVideoListener?.invalidate()
         activeVideoListener = null
-        val oldVideo = video ?: return null
-        video = null
+        val oldVideo = synchronized(stateLock) {
+            desktopVideoStreaming = false
+            desktopGeneration++
+            video.also { video = null }
+        } ?: return null
         return oldVideo.closeAndAwaitDecoderRelease()
     }
 
@@ -2862,18 +3019,20 @@ internal class NanoKvmConsoleBackend internal constructor(
 
     private fun currentSessionBindingLocked(): NanoKvmSessionBinding? {
         check(Thread.holdsLock(stateLock))
-        val activeSession = authenticatedSession ?: return null
-        val current = mutableSession.value
-        if (
-            closed || !foreground || !acceptingCommands ||
-            !current.connection.isSessionUsable
-        ) {
+        if (!foreground || !acceptingCommands || !mutableSession.value.connection.isSessionUsable) {
             return null
         }
+        return authenticatedSessionBindingLocked()
+    }
+
+    private fun authenticatedSessionBindingLocked(): NanoKvmSessionBinding? {
+        check(Thread.holdsLock(stateLock))
+        if (closed) return null
+        val activeSession = authenticatedSession ?: return null
         return NanoKvmSessionBinding(
             profileId = activeSession.profileId,
             authority = activeSession.authority,
-            sessionGeneration = current.sessionGeneration,
+            sessionGeneration = mutableSession.value.sessionGeneration,
         )
     }
 
@@ -2920,6 +3079,7 @@ internal class NanoKvmConsoleBackend internal constructor(
             deviceControlLifecycle.clear()
             listOfNotNull(
                 administrationRefreshJob.also { administrationRefreshJob = null },
+                administrationUpdatesJob.also { administrationUpdatesJob = null },
                 administrationActionJob.also { administrationActionJob = null },
             )
         }
@@ -2973,6 +3133,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                     }
                 }
                 administrationRefreshJob = created
+                cancelAdministrationUpdateCheckLocked(binding)
                 true
             }
         }
@@ -2983,6 +3144,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                 notice = null,
                 account = null,
                 updates = null,
+                updatesUnavailable = false,
                 oled = null,
                 sshEnabled = null,
                 hostname = null,
@@ -3010,13 +3172,6 @@ internal class NanoKvmConsoleBackend internal constructor(
         when (val result = gateway.refreshAccount()) {
             is NanoKvmAdministrationReadResult.Success -> updateAdministrationIfCurrent(binding) {
                 it.copy(account = result.state.toUiState())
-            }
-            is NanoKvmAdministrationReadResult.Failure ->
-                failedReads += recordAdministrationReadFailure(binding, result.error)
-        }
-        when (val result = gateway.refreshUpdates()) {
-            is NanoKvmAdministrationReadResult.Success -> updateAdministrationIfCurrent(binding) {
-                it.copy(updates = result.state.toUiState())
             }
             is NanoKvmAdministrationReadResult.Failure ->
                 failedReads += recordAdministrationReadFailure(binding, result.error)
@@ -3095,6 +3250,56 @@ internal class NanoKvmConsoleBackend internal constructor(
                 ),
             )
         }
+    }
+
+    private fun startAdministrationUpdateCheck() {
+        val binding = currentAdministrationBinding() ?: return
+        val gateway = administrationLifecycle.resolve(binding) ?: return
+        val job = synchronized(stateLock) {
+            if (currentAdministrationBinding() != binding ||
+                administrationRefreshJob != null || administrationActionJob != null ||
+                administrationUpdatesJob != null
+            ) return
+            lateinit var created: Job
+            created = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val result = gateway.refreshUpdates()
+                    synchronized(stateLock) {
+                        if (administrationUpdatesJob !== created) return@launch
+                        when (result) {
+                            is NanoKvmAdministrationReadResult.Success ->
+                                updateAdministrationIfCurrent(binding) {
+                                    it.copy(updates = result.state.toUiState())
+                                }
+                            is NanoKvmAdministrationReadResult.Failure -> {
+                                recordAdministrationReadFailure(binding, result.error)
+                                updateAdministrationIfCurrent(binding) { it.copy(updatesUnavailable = true) }
+                            }
+                        }
+                    }
+                } finally {
+                    synchronized(stateLock) {
+                        if (administrationUpdatesJob === created) {
+                            administrationUpdatesJob = null
+                            updateAdministrationIfCurrent(binding) { it.copy(updatesLoading = false) }
+                        }
+                    }
+                }
+            }
+            administrationUpdatesJob = created
+            updateAdministrationIfCurrent(binding) {
+                it.copy(updatesLoading = true, updatesUnavailable = false, updates = null)
+            }
+            created
+        }
+        job.start()
+    }
+
+    private fun cancelAdministrationUpdateCheckLocked(binding: NanoKvmSessionBinding) {
+        val job = administrationUpdatesJob ?: return
+        administrationUpdatesJob = null
+        job.cancel(CancellationException("Administration operation takes priority"))
+        updateAdministrationIfCurrent(binding) { it.copy(updatesLoading = false) }
     }
 
     private suspend fun refreshDeviceControlSnapshot(
@@ -3196,6 +3401,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                     }
                 }
                 administrationActionJob = created
+                cancelAdministrationUpdateCheckLocked(binding)
                 true
             }
         }
@@ -3397,6 +3603,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                 }
                 created.invokeOnCompletion { onCompletion() }
                 administrationActionJob = created
+                cancelAdministrationUpdateCheckLocked(binding)
                 true
             }
         }
@@ -3424,11 +3631,17 @@ internal class NanoKvmConsoleBackend internal constructor(
         administrationMutationState(result)?.let { state ->
             updateAdministrationIfCurrent(binding) { publishState(it, state) }
         }
-        publishAdministrationNotice(
-            binding,
-            administrationMutationNotice(binding, result, action),
-        )
-        return result.reconnectMode()
+        val notice = administrationMutationNotice(binding, result, action)
+        publishAdministrationNotice(binding, notice)
+        val reconnectMode = result.reconnectMode()
+        if (reconnectMode != null) {
+            synchronized(stateLock) {
+                if (matchesAuthenticatedSessionBindingLocked(binding)) {
+                    mutableSession.update { it.withActionFeedback(ConsoleMessage.AdministrationReconnectResult(notice)) }
+                }
+            }
+        }
+        return reconnectMode
     }
 
     private fun <State> administrationMutationState(
@@ -3740,15 +3953,9 @@ internal class NanoKvmConsoleBackend internal constructor(
                 operatorTerminalOutputJob = scope.launch {
                     gateway.terminal.output.collect { output ->
                         if (currentOperatorBinding() != binding) return@collect
-                        val bytes = output.copyBytes()
-                        try {
-                            val text = bytes.toString(Charsets.UTF_8)
-                            mutableOperatorOutput.tryEmit(
-                                OperatorEphemeralOutput(OperatorOutputKind.Terminal, text),
-                            )
-                        } finally {
-                            bytes.fill(0)
-                        }
+                        mutableOperatorOutput.tryEmit(
+                            OperatorEphemeralOutput(OperatorOutputKind.Terminal, output.text),
+                        )
                     }
                 }
             }
@@ -4329,6 +4536,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                                             PicoClawMessageRole.Assistant,
                                             event.text,
                                         ),
+                                        assistantMessageId = event.id,
                                     ),
                                 )
                             is NanoKvmPicoClawChatEvent.Observation ->
@@ -4664,15 +4872,16 @@ internal class NanoKvmConsoleBackend internal constructor(
     }
 
     private fun startPhase3SurfaceWorkIfNeeded() {
-        if (!phase3SurfaceVisible || !foreground) return
+        if (phase3Surface == null || !foreground) return
         startPhase3RefreshIfPossible()
     }
 
     private fun startPhase3RefreshIfPossible() {
         val binding = currentPhase3Binding()
         val gateway = binding?.let(phase3Lifecycle::resolve)
-        if (!phase3SurfaceVisible || binding == null || gateway == null) {
-            if (phase3SurfaceVisible) {
+        val surface = phase3Surface ?: return
+        if (binding == null || gateway == null) {
+            if (phase3Surface == surface) {
                 rejectPhase3UiCommand(
                     Phase3Notice.Guidance(
                         Phase3Notice.GuidanceReason.ConnectBeforeOpeningFeatures,
@@ -4689,12 +4898,17 @@ internal class NanoKvmConsoleBackend internal constructor(
                 clearPhase3HandlesLocked()
                 created = scope.launch(start = CoroutineStart.LAZY) {
                     try {
-                        refreshPhase3Snapshot(binding, gateway)
+                        when (surface) {
+                            Phase3Surface.VirtualMedia -> refreshVirtualMediaSnapshot(binding, gateway)
+                            Phase3Surface.WakeOnLan -> refreshWakeOnLanSnapshot(binding, gateway)
+                        }
                     } finally {
                         synchronized(stateLock) {
-                            if (phase3RefreshJob === created) phase3RefreshJob = null
+                            if (phase3RefreshJob === created) {
+                                phase3RefreshJob = null
+                                updatePhase3IfCurrent(binding) { it.copy(loading = false) }
+                            }
                         }
-                        updatePhase3IfCurrent(binding) { it.copy(loading = false) }
                     }
                 }
                 phase3RefreshJob = created
@@ -4717,45 +4931,49 @@ internal class NanoKvmConsoleBackend internal constructor(
         created.start()
     }
 
-    private suspend fun refreshPhase3Snapshot(
+    private suspend fun refreshVirtualMediaSnapshot(
         binding: NanoKvmSessionBinding,
         gateway: NanoKvmPhase3FeatureGateway,
-    ) {
+    ): Boolean {
+        var complete = true
         when (val hidMode = gateway.refreshHidMode()) {
             is NanoKvmPhase3ReadResult.Success -> publishHidMode(binding, hidMode.state)
-            is NanoKvmPhase3ReadResult.Failure -> publishPhase3ReadFailure(
-                binding,
-                hidMode.error,
-                Phase3NoticeScope.VirtualMedia,
-            )
+            is NanoKvmPhase3ReadResult.Failure -> {
+                complete = false
+                publishPhase3ReadFailure(binding, hidMode.error, Phase3NoticeScope.VirtualMedia)
+            }
         }
         when (val media = gateway.refreshMedia()) {
             is NanoKvmPhase3ReadResult.Success -> publishMedia(binding, media.state)
-            is NanoKvmPhase3ReadResult.Failure -> publishPhase3ReadFailure(
-                binding,
-                media.error,
-                Phase3NoticeScope.VirtualMedia,
-            )
+            is NanoKvmPhase3ReadResult.Failure -> {
+                complete = false
+                publishPhase3ReadFailure(binding, media.error, Phase3NoticeScope.VirtualMedia)
+            }
         }
         when (val devices = gateway.refreshVirtualDevices()) {
             is NanoKvmPhase3ReadResult.Success -> publishVirtualDevices(binding, devices.state)
-            is NanoKvmPhase3ReadResult.Failure -> publishPhase3ReadFailure(
-                binding,
-                devices.error,
-                Phase3NoticeScope.VirtualMedia,
-            )
+            is NanoKvmPhase3ReadResult.Failure -> {
+                complete = false
+                publishPhase3ReadFailure(binding, devices.error, Phase3NoticeScope.VirtualMedia)
+            }
         }
         when (val transfer = gateway.refreshImageTransfer()) {
             is NanoKvmPhase3ReadResult.Success -> {
                 publishTransfer(binding, transfer.state)
                 startPhase3TransferPollingIfNeeded(binding, gateway, transfer.state)
             }
-            is NanoKvmPhase3ReadResult.Failure -> publishPhase3ReadFailure(
-                binding,
-                transfer.error,
-                Phase3NoticeScope.VirtualMedia,
-            )
+            is NanoKvmPhase3ReadResult.Failure -> {
+                complete = false
+                publishPhase3ReadFailure(binding, transfer.error, Phase3NoticeScope.VirtualMedia)
+            }
         }
+        return complete
+    }
+
+    private suspend fun refreshWakeOnLanSnapshot(
+        binding: NanoKvmSessionBinding,
+        gateway: NanoKvmPhase3FeatureGateway,
+    ) {
         when (val wakeOnLan = gateway.refreshWakeOnLan()) {
             is NanoKvmPhase3ReadResult.Success -> publishWakeOnLan(binding, wakeOnLan.state)
             is NanoKvmPhase3ReadResult.Failure -> publishPhase3ReadFailure(
@@ -4865,7 +5083,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     ) {
         if (
             snapshot.phase != NanoKvmTransferPhase.IN_PROGRESS ||
-            !phase3SurfaceVisible || !foreground || currentPhase3Binding() != binding
+            phase3Surface != Phase3Surface.VirtualMedia || !foreground || currentPhase3Binding() != binding
         ) {
             return
         }
@@ -4877,7 +5095,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                 created = scope.launch(start = CoroutineStart.LAZY) {
                     try {
                         while (
-                            isActive && phase3SurfaceVisible && foreground &&
+                            isActive && phase3Surface == Phase3Surface.VirtualMedia && foreground &&
                             currentPhase3Binding() == binding
                         ) {
                             delay(PHASE3_TRANSFER_POLL_MILLIS)
@@ -5056,29 +5274,7 @@ internal class NanoKvmConsoleBackend internal constructor(
         }
         val notice = phase3MutationNotice(binding, result, action)
         val rebound = recyclePhase3InputAfterUsbMutation(binding) ?: return
-        var readbackConfirmed = true
-        when (val refreshed = rebound.gateway.refreshMedia()) {
-            is NanoKvmPhase3ReadResult.Success -> publishMedia(rebound.binding, refreshed.state)
-            is NanoKvmPhase3ReadResult.Failure -> {
-                readbackConfirmed = false
-                publishPhase3ReadFailure(
-                    rebound.binding,
-                    refreshed.error,
-                    Phase3NoticeScope.VirtualMedia,
-                )
-            }
-        }
-        when (val devices = rebound.gateway.refreshVirtualDevices()) {
-            is NanoKvmPhase3ReadResult.Success -> publishVirtualDevices(rebound.binding, devices.state)
-            is NanoKvmPhase3ReadResult.Failure -> {
-                readbackConfirmed = false
-                publishPhase3ReadFailure(
-                    rebound.binding,
-                    devices.error,
-                    Phase3NoticeScope.VirtualMedia,
-                )
-            }
-        }
+        val readbackConfirmed = refreshVirtualMediaSnapshot(rebound.binding, rebound.gateway)
         publishPhase3Notice(
             rebound.binding,
             notice.withInputRecovery(
@@ -5104,29 +5300,7 @@ internal class NanoKvmConsoleBackend internal constructor(
         }
         val notice = phase3MutationNotice(binding, result, action)
         val rebound = recyclePhase3InputAfterUsbMutation(binding) ?: return
-        var readbackConfirmed = true
-        when (val hidMode = rebound.gateway.refreshHidMode()) {
-            is NanoKvmPhase3ReadResult.Success -> publishHidMode(rebound.binding, hidMode.state)
-            is NanoKvmPhase3ReadResult.Failure -> {
-                readbackConfirmed = false
-                publishPhase3ReadFailure(
-                    rebound.binding,
-                    hidMode.error,
-                    Phase3NoticeScope.VirtualMedia,
-                )
-            }
-        }
-        when (val devices = rebound.gateway.refreshVirtualDevices()) {
-            is NanoKvmPhase3ReadResult.Success -> publishVirtualDevices(rebound.binding, devices.state)
-            is NanoKvmPhase3ReadResult.Failure -> {
-                readbackConfirmed = false
-                publishPhase3ReadFailure(
-                    rebound.binding,
-                    devices.error,
-                    Phase3NoticeScope.VirtualMedia,
-                )
-            }
-        }
+        val readbackConfirmed = refreshVirtualMediaSnapshot(rebound.binding, rebound.gateway)
         publishPhase3Notice(
             rebound.binding,
             notice.withInputRecovery(
@@ -5152,25 +5326,14 @@ internal class NanoKvmConsoleBackend internal constructor(
         }
         val notice = phase3MutationNotice(binding, result, action)
         val rebound = recyclePhase3InputAfterUsbMutation(binding) ?: return
-        var readbackConfirmed = true
-        when (val devices = rebound.gateway.refreshVirtualDevices()) {
-            is NanoKvmPhase3ReadResult.Success -> publishVirtualDevices(rebound.binding, devices.state)
-            is NanoKvmPhase3ReadResult.Failure -> {
-                readbackConfirmed = false
-                publishPhase3ReadFailure(
-                    rebound.binding,
-                    devices.error,
-                    Phase3NoticeScope.VirtualMedia,
-                )
-            }
-        }
+        val readbackConfirmed = refreshVirtualMediaSnapshot(rebound.binding, rebound.gateway)
         publishPhase3Notice(
             rebound.binding,
             notice.withInputRecovery(
                 if (readbackConfirmed) {
                     Phase3Notice.InputRecovery.Reconnected
                 } else {
-                    Phase3Notice.InputRecovery.ReconnectedWithoutReadback
+                    Phase3Notice.InputRecovery.ReconnectedWithPartialReadback
                 },
             ),
             Phase3NoticeScope.VirtualMedia,
@@ -5707,12 +5870,16 @@ internal class NanoKvmConsoleBackend internal constructor(
         return queued
     }
 
-    private fun releaseAllInputNow(socket: NanoKvmInputSocket? = synchronized(stateLock) { input }) {
+    private fun releaseAllInputNow(
+        socket: NanoKvmInputSocket? = synchronized(stateLock) { input },
+        retireDesktop: Boolean = true,
+    ) {
         val keyboardRelease: HidKeyboardReport
         val absolute: Boolean
         val x: Int
         val y: Int
         synchronized(stateLock) {
+            if (retireDesktop) desktopGeneration++
             keyboardRelease = keyboardState.releaseAll()
             pressedMouseButtons.clear()
             absolute = usedAbsoluteMouse
@@ -5769,9 +5936,6 @@ internal class NanoKvmConsoleBackend internal constructor(
             it.copy(
                 connection = ConnectionState.Failed,
                 status = ConsoleMessage.ConnectionFailed(failure.toConnectionFailure()),
-                reconnectAttempt = null,
-                reconnectMaximumAttempts = null,
-                nextReconnectDelayMillis = null,
             )
         }
     }
@@ -5785,7 +5949,7 @@ internal class NanoKvmConsoleBackend internal constructor(
      * terminal failure paths are delivered, but the current generation still must forget its token.
      */
     private fun expireAuthenticatedSession(expectedBinding: NanoKvmSessionBinding): Boolean {
-        val expiredSession = synchronized(stateLock) {
+        val expiredTransport = synchronized(stateLock) {
             val active = authenticatedSession
             val current = mutableSession.value
             if (
@@ -5799,33 +5963,28 @@ internal class NanoKvmConsoleBackend internal constructor(
             acceptingCommands = false
             commandAcceptanceEpoch++
             authenticatedSession = null
-            active
+            // Observers can resume as soon as the failed state is published.
+            val transport = active.beginClose()
+            mutableSession.value = BackendSession(
+                connection = ConnectionState.Failed,
+                sessionGeneration = expectedBinding.sessionGeneration,
+                status = ConsoleMessage.AuthenticationExpired,
+            )
+            transport
         }
-        controlGate.invalidate()
-        cancelReconnectJob()
-        releaseAllInputNow()
-        invalidateSessionFeatureSet()
-        requestPasteCancellation(userInitiated = false)
-        // AuthenticatedNanoKvmSession.close clears the in-memory token before returning.
-        expiredSession.close()
-        val generation = mutableSession.value.sessionGeneration
-        mutableSession.value = BackendSession(
-            connection = ConnectionState.Failed,
-            sessionGeneration = generation,
-            status = ConsoleMessage.AuthenticationExpired,
-        )
+        expiredTransport?.close()
         closeScope.launch {
             lifecycleMutex.withLock {
-                cleanupSessionLocked(forgetClient = false)
-                mutableSession.update { current ->
-                    if (
-                        current.sessionGeneration == generation &&
-                        current.connection == ConnectionState.Failed
-                    ) {
-                        current.copy(status = ConsoleMessage.AuthenticationExpired)
-                    } else {
-                        current
-                    }
+                val stillExpired = synchronized(stateLock) {
+                    authenticatedSession == null &&
+                        mutableSession.value.sessionGeneration == expectedBinding.sessionGeneration &&
+                        mutableSession.value.status == ConsoleMessage.AuthenticationExpired
+                }
+                if (stillExpired) {
+                    controlGate.invalidate()
+                    cancelReconnectJob()
+                    requestPasteCancellation(userInitiated = false)
+                    cleanupSessionLocked(forgetClient = false)
                 }
             }
         }
@@ -5967,6 +6126,11 @@ internal class NanoKvmConsoleBackend internal constructor(
     private val videoListener = object : NanoKvmVideoListener {
         override fun onStatusChanged(status: NanoKvmVideoStatus) {
             if (closed) return
+            synchronized(stateLock) {
+                // HID may stay connected while the video transport stops or changes.
+                desktopVideoStreaming = status is NanoKvmVideoStatus.Streaming
+                if (!desktopVideoStreaming) desktopGeneration++
+            }
             when (status) {
                 is NanoKvmVideoStatus.Connecting -> {
                     if (status.transport == NanoKvmVideoTransport.MJPEG) {
@@ -5975,18 +6139,13 @@ internal class NanoKvmConsoleBackend internal constructor(
                         mjpegFrameDetectionCoordinator.onMjpegInactive()
                     }
                     updateSessionFromVideo {
-                        if (it.connection == ConnectionState.Degraded && it.streamLabel.isFallback) {
-                            it
-                        } else {
-                            it.copy(
-                                streamLabel = status.transport.toVideoStreamDescriptor(),
-                                status = if (it.connection.isSessionUsable) {
-                                    ConsoleMessage.ConnectingVideo(
-                                        status.transport.toVideoTransportDescriptor(),
-                                    )
-                                } else it.status,
-                            )
+                        if (!it.connection.isSessionUsable || it.status is ConsoleMessage.VideoFallback) {
+                            return@updateSessionFromVideo it
                         }
+                        it.copy(
+                            streamLabel = status.transport.toVideoStreamDescriptor(),
+                            status = ConsoleMessage.ConnectingVideo(status.transport.toVideoTransportDescriptor()),
+                        )
                     }
                 }
                 is NanoKvmVideoStatus.Streaming -> {
@@ -5995,21 +6154,22 @@ internal class NanoKvmConsoleBackend internal constructor(
                     } else {
                         mjpegFrameDetectionCoordinator.onMjpegInactive()
                     }
+                    val firstFrameMillis = synchronized(stateLock) {
+                        val started = videoStartupNanos
+                        videoStartupNanos = null
+                        started?.let { (System.nanoTime() - it) / 1_000_000 }
+                    }
                     updateSessionFromVideo { current ->
                         if (!current.connection.isSessionUsable) return@updateSessionFromVideo current
-                        val transport = status.transport.toVideoTransportDescriptor()
-                        val remainsOnFallback = current.connection == ConnectionState.Degraded &&
-                            current.streamLabel.isFallback &&
-                            current.streamLabel.transport == transport
-                        if (remainsOnFallback) {
-                            current
-                        } else {
-                            current.copy(
-                                connection = ConnectionState.Connected,
-                                streamLabel = status.transport.toVideoStreamDescriptor(),
-                                status = null,
-                            )
-                        }
+                        val fallback = (current.status as? ConsoleMessage.VideoFallback)
+                            ?.takeIf { it.to == status.transport.toVideoTransportDescriptor() }
+                        current.copy(
+                            connection = ConnectionState.Connected,
+                            videoFirstFrameMillis = firstFrameMillis ?: current.videoFirstFrameMillis,
+                            streamLabel = status.transport.toVideoStreamDescriptor(fallback = fallback != null),
+                            status = null,
+                            lastVideoFallback = fallback,
+                        )
                     }
                 }
                 is NanoKvmVideoStatus.FallingBack -> {
@@ -6020,31 +6180,41 @@ internal class NanoKvmConsoleBackend internal constructor(
                     }
                     updateSessionFromVideo { current ->
                         if (!current.connection.isSessionUsable) return@updateSessionFromVideo current
+                        val fallback = ConsoleMessage.VideoFallback(
+                            from = status.from.toVideoTransportDescriptor(),
+                            to = status.to.toVideoTransportDescriptor(),
+                            reason = status.reason,
+                        )
                         current.copy(
                             connection = ConnectionState.Degraded,
                             streamLabel = status.to.toVideoStreamDescriptor(fallback = true),
-                            status = ConsoleMessage.VideoFallback(
-                                from = status.from.toVideoTransportDescriptor(),
-                                to = status.to.toVideoTransportDescriptor(),
-                            ),
+                            status = fallback,
+                            lastVideoFallback = fallback,
                         )
                     }
                 }
                 is NanoKvmVideoStatus.Error -> {
                     mjpegFrameDetectionCoordinator.onMjpegInactive()
-                    val shouldReconnect = synchronized(stateLock) {
-                        !closed && mutableSession.value.connection.isSessionUsable
+                    val reason = status.reason
+                    if (reason is NanoKvmVideoFailureReason.HttpRejected && reason.statusCode == 401) {
+                        val binding = synchronized(stateLock) { authenticatedSessionBindingLocked() }
+                        binding?.let(::expireAuthenticatedSession)
+                        return
                     }
-                    if (shouldReconnect) {
-                        scheduleReconnect(
-                            ReconnectFailure(
-                                IOException(
-                                    "Video transport failed",
-                                    status.cause,
-                                ),
-                            ),
-                            immediateFirstAttempt = false,
+                    val failedVideo = synchronized(stateLock) {
+                        val current = mutableSession.value
+                        if (closed || !current.connection.isSessionUsable) return
+                        mutableSession.value = current.copy(
+                            connection = ConnectionState.Degraded,
+                            status = ConsoleMessage.VideoFailed(status.transport.toVideoTransportDescriptor(), reason),
+                            framesPerSecond = null,
                         )
+                        video
+                    }
+                    // A stall proves this transport previously rendered frames. A fresh attempt that
+                    // never renders stops here with a Retry action.
+                    if (reason == NanoKvmVideoFailureReason.Stalled && failedVideo != null) {
+                        restartVideo(failedVideo)
                     }
                 }
                 NanoKvmVideoStatus.Stopped -> {
@@ -6093,8 +6263,18 @@ internal class NanoKvmConsoleBackend internal constructor(
             updateSessionFromVideo { it.recordDroppedFrames(count) }
         }
 
+        override fun onMjpegStartupTimedOut() {
+            updateSessionFromVideo {
+                it.copy(mjpegStartupTimeouts = (it.mjpegStartupTimeouts + 1).coerceAtLeast(it.mjpegStartupTimeouts))
+            }
+        }
+
         override fun onVideoStalled(transport: NanoKvmVideoTransport) {
             if (closed) return
+            synchronized(stateLock) {
+                desktopVideoStreaming = false
+                desktopGeneration++
+            }
             updateSessionFromVideo { it.recordVideoStall() }
         }
     }
@@ -6135,7 +6315,7 @@ internal class NanoKvmConsoleBackend internal constructor(
                 val fps = (renderedFramesInWindow * 1_000_000_000L / elapsed).toInt()
                 renderedFrameWindowStartNanos = now
                 renderedFramesInWindow = 0
-                mutableSession.value = mutableSession.value.copy(framesPerSecond = fps)
+                mutableSession.update { it.copy(framesPerSecond = fps) }
             }
         }
     }
@@ -6143,7 +6323,7 @@ internal class NanoKvmConsoleBackend internal constructor(
     private fun updateSessionFromVideo(update: (BackendSession) -> BackendSession) {
         synchronized(stateLock) {
             if (closed) return
-            mutableSession.value = update(mutableSession.value)
+            mutableSession.update(update)
         }
     }
 
@@ -6155,11 +6335,6 @@ internal class NanoKvmConsoleBackend internal constructor(
             MouseButton.Back -> org.nanokvm.protocol.MouseButton.BACK
             MouseButton.Forward -> org.nanokvm.protocol.MouseButton.FORWARD
         }
-    }
-
-    private fun KeyboardLayout.toProtocolLayout(): ProtocolKeyboardLayout = when (this) {
-        KeyboardLayout.Us -> ProtocolKeyboardLayout.US
-        KeyboardLayout.Uk -> ProtocolKeyboardLayout.UK
     }
 
     private fun PasteOperationTracker.Snapshot.toRemoteProgress(): RemotePasteProgress =
@@ -6296,19 +6471,6 @@ internal class NanoKvmConsoleBackend internal constructor(
         RemoteKey.RightControl, RemoteKey.RightShift, RemoteKey.RightAlt, RemoteKey.RightSuper -> null
     }
 
-    private fun CertificateInspection.toCertificateDetails(
-        reason: CertificatePresentationReason,
-    ): CertificateDetails = CertificateDetails(
-        sha256 = fingerprint.colonSeparated(),
-        subject = subject,
-        issuer = issuer,
-        subjectAlternativeNames = subjectAlternativeNames.dnsNames + subjectAlternativeNames.ipAddresses,
-        validFrom = DateTimeFormatter.ISO_INSTANT.format(validFrom),
-        validUntil = DateTimeFormatter.ISO_INSTANT.format(validUntil),
-        reason = reason,
-        metadataTruncated = metadataTruncated,
-    )
-
     private fun NanoKvmVideoTransport.toVideoStreamDescriptor(
         fallback: Boolean = false,
     ): VideoStreamDescriptor = VideoStreamDescriptor(
@@ -6359,34 +6521,12 @@ private object InputSocketPacedPasteSender : PacedPasteSender {
     )
 }
 
-/**
- * Records accepted encoder settings without claiming that a degraded video path recovered.
- * Recovery is published only by a subsequent streaming callback for the newly validated transport.
- */
-internal fun BackendSession.withAppliedVideoSettings(settings: VideoSettings): BackendSession {
-    val unresolvedFallback =
-        connection == ConnectionState.Degraded && streamLabel.isFallback
-    val adoptsCurrentTransportAsPrimary = unresolvedFallback &&
-        settings.transportPreference.explicitTransport() == streamLabel.transport
-    return copy(
+internal fun BackendSession.withAppliedVideoSettings(settings: VideoSettings): BackendSession =
+    copy(
         videoSettings = settings,
-        streamLabel = if (adoptsCurrentTransportAsPrimary) {
-            streamLabel.copy(isFallback = false)
-        } else {
-            streamLabel
-        },
         videoSurfaceGeneration = videoSurfaceGeneration + 1,
         framesPerSecond = null,
-        status = if (unresolvedFallback) status else null,
     ).withActionFeedback(ConsoleMessage.VideoSettingsApplied)
-}
-
-private fun VideoTransportPreference.explicitTransport(): VideoTransportDescriptor? = when (this) {
-    VideoTransportPreference.Auto -> null
-    VideoTransportPreference.WEBRTC -> VideoTransportDescriptor.WebRtc
-    VideoTransportPreference.H264 -> VideoTransportDescriptor.DirectH264
-    VideoTransportPreference.MJPEG -> VideoTransportDescriptor.Mjpeg
-}
 
 /** Maps transport/protocol failures to a bounded presentation contract without exposing details. */
 internal fun Throwable.toConnectionFailure(responseCode: Int? = null): ConnectionFailure {
@@ -6459,6 +6599,10 @@ internal class SessionBoundVideoListener(
 
     override fun onFramesDropped(count: Int, reason: H264FrameDropReason) = ifActive {
         delegate.onFramesDropped(count, reason)
+    }
+
+    override fun onMjpegStartupTimedOut() = ifActive {
+        delegate.onMjpegStartupTimedOut()
     }
 
     override fun onVideoStalled(transport: NanoKvmVideoTransport) = ifActive {
@@ -6551,6 +6695,15 @@ internal fun appendBoundedPicoClawMessage(
     maximumMessages: Int = 64,
 ): List<PicoClawMessageUiState> {
     require(maximumMessages > 0) { "PicoClaw message limit must be positive" }
+    val id = incoming.assistantMessageId
+    if (incoming.role == PicoClawMessageRole.Assistant && id != null) {
+        val existing = current.indexOfLast {
+            it.role == PicoClawMessageRole.Assistant && it.assistantMessageId == id
+        }
+        if (existing >= 0) {
+            return current.toMutableList().apply { this[existing] = incoming }.takeLast(maximumMessages)
+        }
+    }
     return (current + incoming).takeLast(maximumMessages)
 }
 

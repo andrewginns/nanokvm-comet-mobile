@@ -1,9 +1,12 @@
 package org.nanokvm.mobile.ui.screens
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -73,6 +76,7 @@ import org.nanokvm.mobile.runtime.OperatorUiState
 import org.nanokvm.mobile.runtime.utf8SizeAtMost
 import org.nanokvm.mobile.ui.components.PoliteStatus
 import org.nanokvm.mobile.ui.displayText
+import org.nanokvm.mobile.ui.theme.NanoKvmMonospace
 
 @Composable
 internal fun OperatorDialog(
@@ -89,6 +93,7 @@ internal fun OperatorDialog(
     val memory = retainedMemory ?: localMemory
     // Terminal input may contain passwords or replayable commands; never retain or save it.
     var terminalInput by remember { mutableStateOf("") }
+    var confirmDiscard by remember { mutableStateOf(false) }
     var scriptName by rememberSaveable(
         destination.profileId,
         destination.authority,
@@ -136,9 +141,16 @@ internal fun OperatorDialog(
     }
 
     val controlsEnabled = state.available && !state.operationInProgress
-    AlertDialog(
+    val requestDismiss = {
+        if (scriptName.isNotBlank() || memory.scriptContent.isNotEmpty()) {
+            confirmDiscard = true
+        } else {
+            onDismiss()
+        }
+    }
+    WorkspaceAlertDialog(
         modifier = Modifier.fillMaxWidth(),
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         title = {
             Row(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -231,10 +243,15 @@ internal fun OperatorDialog(
                                         )
                                         terminalInput = ""
                                     },
-                                    enabled = terminalInput.isNotEmpty(),
+                                    enabled = controlsEnabled,
                                     modifier = Modifier.weight(1f),
                                 ) {
-                                    Text(stringResource(R.string.console_operator_send_input))
+                                    Text(
+                                        stringResource(
+                                            if (terminalInput.isEmpty()) R.string.console_key_enter
+                                            else R.string.console_operator_send_input,
+                                        ),
+                                    )
                                 }
                                 Spacer(Modifier.width(8.dp))
                                 OutlinedButton(
@@ -245,6 +262,16 @@ internal fun OperatorDialog(
                                 ) {
                                     Text(stringResource(R.string.console_operator_resize_80x24))
                                 }
+                            }
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(
+                                    onClick = { controls.sendOperatorTerminalInput(destination, "\t") },
+                                    enabled = controlsEnabled,
+                                ) { Text(stringResource(R.string.console_key_tab)) }
+                                TextButton(
+                                    onClick = { controls.sendOperatorTerminalInput(destination, "\u0003") },
+                                    enabled = controlsEnabled,
+                                ) { Text(stringResource(R.string.console_operator_interrupt)) }
                             }
                             OutlinedButton(
                                 onClick = {
@@ -342,7 +369,7 @@ internal fun OperatorDialog(
                 item(key = "scripts-header") {
                     OperatorSection(stringResource(R.string.console_operator_scripts)) {
                         if (state.loadingScripts) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 CircularProgressIndicator()
                                 Text(stringResource(R.string.console_operator_loading_scripts))
                             }
@@ -404,7 +431,7 @@ internal fun OperatorDialog(
                             onClick = {
                                 pendingAction = PendingOperatorAction.UploadScript(
                                     fileName = scriptName,
-                                    content = memory.takeScriptContent(),
+                                    content = memory.scriptContent.encodeToByteArray(),
                                 )
                             },
                             enabled = controlsEnabled && isSafeScriptName(scriptName) &&
@@ -435,6 +462,7 @@ internal fun OperatorDialog(
                                 Text(
                                     memory.outputText,
                                     style = MaterialTheme.typography.bodySmall,
+                                    fontFamily = NanoKvmMonospace,
                                     modifier = Modifier.testTag("operator-output"),
                                 )
                             }
@@ -453,10 +481,16 @@ internal fun OperatorDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.console_close)) }
+            TextButton(onClick = requestDismiss) { Text(stringResource(R.string.console_close)) }
         },
     )
 
+    if (confirmDiscard) {
+        ConfirmScriptDiscardDialog(
+            onKeep = { confirmDiscard = false },
+            onDiscard = onDismiss,
+        )
+    }
     pendingAction?.let { action ->
         ConfirmOperatorActionDialog(
             destinationLabel = destinationLabel,
@@ -467,8 +501,13 @@ internal fun OperatorDialog(
                 pendingAction = null
             },
             onConfirm = {
-                action.execute(controls, destination)
-                pendingAction = null
+                if (pendingAction === action) {
+                    pendingAction = null
+                    action.execute(controls, destination) {
+                        memory.updateScriptContent("")
+                        scriptName = ""
+                    }
+                }
             },
         )
     }
@@ -610,7 +649,7 @@ private fun ConfirmOperatorActionDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.console_operator_confirm_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     stringResource(
                         R.string.console_operator_confirm_destination,
@@ -758,15 +797,17 @@ private fun PendingOperatorAction.riskLabel(): String = stringResource(
 private fun PendingOperatorAction.execute(
     controls: OperatorControls,
     destination: ApprovedOperatorDestination,
+    onUploadAccepted: () -> Unit,
 ) {
     when (this) {
         PendingOperatorAction.OpenTerminal -> controls.enterOperatorTerminal(destination)
         is PendingOperatorAction.StartSerial ->
             controls.startOperatorSerial(destination, configuration)
-        is PendingOperatorAction.UploadScript -> controls.uploadOperatorScript(
-            destination,
-            OperatorScriptUploadRequest(fileName, takeContent()),
-        )
+        is PendingOperatorAction.UploadScript -> {
+            if (controls.uploadOperatorScript(destination, OperatorScriptUploadRequest(fileName, takeContent()))) {
+                onUploadAccepted()
+            }
+        }
         is PendingOperatorAction.RunScript ->
             controls.runOperatorScript(destination, script.id, mode)
         is PendingOperatorAction.DeleteScript ->

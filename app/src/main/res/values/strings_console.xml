@@ -1,13 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="host_copy">Host copy · Ctrl+C</string>
+    <string name="host_paste">Host paste · Ctrl+V</string>
+    <string name="host_clipboard_hint">↑ Swipe to copy · Hold to paste</string>
+    <string name="host_copy_hint">↑ Swipe up to copy</string>
+    <string name="host_shortcut_sent">%1$s sent</string>
     <!-- Console chrome and connection state -->
     <string name="console_show_keyboard">Show keyboard</string>
     <string name="console_hide_keyboard">Hide keyboard</string>
     <string name="console_keyboard_visible">Visible</string>
     <string name="console_keyboard_hidden">Hidden</string>
+    <string name="console_extra_keys">Extra keys</string>
+    <string name="console_hide_extra_keys">Hide extra keys</string>
+    <string name="console_more_keys">More keys</string>
+    <string name="console_back_to_shortcuts">Back to shortcuts</string>
+    <string name="console_release_modifiers">Release %1$s</string>
     <string name="console_hide_native_keyboard">Hide native keyboard</string>
     <string name="console_open_controls">Open console controls</string>
     <string name="console_close_controls">Close controls</string>
+    <string name="console_dismiss_feedback">Dismiss action feedback</string>
     <string name="console_waiting_for_video">Waiting for remote video…</string>
     <string name="console_connection_disconnected">Disconnected</string>
     <string name="console_connection_connecting">Connecting</string>
@@ -40,8 +51,8 @@
     <string name="console_failure_request_rejected">NanoKVM rejected the request.</string>
     <string name="console_failure_unsupported_application_version">This NanoKVM application version is unsupported; version 2.3.2 or newer is required.</string>
     <string name="console_failure_protocol_error">NanoKVM returned an invalid protocol response.</string>
-    <string name="console_failure_timed_out">The NanoKVM connection timed out.</string>
-    <string name="console_failure_unreachable">Could not reach the NanoKVM.</string>
+    <string name="console_failure_timed_out">The NanoKVM connection timed out. Check the address, port and network.</string>
+    <string name="console_failure_unreachable">Could not reach the NanoKVM. Check the address, port and network.</string>
     <string name="console_failure_unexpected">The NanoKVM connection stopped unexpectedly. Please try again.</string>
 
     <string name="console_stream_webrtc">WebRTC</string>
@@ -64,19 +75,7 @@
     <string name="console_message_video_settings_applied">Video settings applied; restarting stream</string>
     <string name="console_message_video_settings_not_applied">Video settings were not applied: %1$s</string>
     <string name="console_message_clipboard_byte_limit">Clipboard text must contain 1 to %1$d UTF-8 bytes</string>
-    <string name="console_message_preparing_reconnect">Preparing to reconnect</string>
-    <string name="console_message_reconnect_attempt">Reconnect attempt %1$d of %2$d</string>
-    <string name="console_message_reconnect_attempt_delayed">Reconnect attempt %1$d of %2$d in %3$s</string>
-    <plurals name="console_message_reconnect_delay">
-        <item quantity="one">%1$d second</item>
-        <item quantity="other">%1$d seconds</item>
-    </plurals>
-    <string name="console_message_reconnect_stopped">Reconnect stopped after %1$s: %2$s</string>
     <string name="console_message_reconnect_cancelled">Automatic reconnect stopped. Retry when you are ready.</string>
-    <plurals name="console_message_reconnect_attempt_count">
-        <item quantity="one">%1$d attempt</item>
-        <item quantity="other">%1$d attempts</item>
-    </plurals>
     <string name="console_message_typing_clipboard">Typing approved clipboard text into remote</string>
     <string name="console_message_clipboard_session_changed">The NanoKVM session changed before clipboard typing could start.</string>
     <string name="console_message_clipboard_already_active">Clipboard typing is already active or stopping.</string>
@@ -99,7 +98,15 @@
     <string name="console_message_host_control_sent">Host control sent</string>
     <string name="console_message_host_control_session_changed">The host-control request was not sent because the authenticated destination changed.</string>
     <string name="console_message_connecting_video">Connecting %1$s</string>
-    <string name="console_message_video_fallback">%1$s unavailable; using %2$s</string>
+    <string name="console_message_video_fallback">%1$s switched to %2$s. %3$s</string>
+    <string name="console_message_video_fallback_progress">%1$s timed out waiting for its first frame. Trying %2$s…</string>
+    <string name="console_message_video_failed">%1$s video stopped. %2$s</string>
+    <string name="console_video_reason_unavailable">This transport is unavailable on this device.</string>
+    <string name="console_video_reason_first_frame">Timed out waiting for the first frame.</string>
+    <string name="console_video_reason_stalled">The stream stopped delivering frames.</string>
+    <string name="console_video_reason_decoder">The video decoder failed.</string>
+    <string name="console_video_reason_transport">The stream connection failed.</string>
+    <string name="console_video_reason_http">The stream request was rejected (HTTP %1$d).</string>
     <string name="console_message_mjpeg_detection_unavailable">MJPEG frame detection is unavailable for this session.</string>
     <string name="console_message_mjpeg_detection_not_acknowledged">NanoKVM did not acknowledge the MJPEG frame-detection request. The request was not retried.</string>
 
@@ -127,6 +134,8 @@
     <string name="console_hide_view_pad">Hide view pad</string>
     <string name="console_dock_view_pad">Dock view pad</string>
     <string name="console_scroll_sensitivity_value">Scroll sensitivity %1$s</string>
+    <string name="console_show_details">Show session details</string>
+    <string name="console_hide_details">Hide session details</string>
     <string name="console_fit_view">Fit view</string>
     <string name="console_view_fit_label">Fit</string>
     <string name="console_view_actual_size_label">1:1</string>
@@ -150,7 +159,7 @@
 
     <!-- Scroll settings -->
     <string name="console_scroll_settings_title">Scroll sensitivity</string>
-    <string name="console_scroll_settings_description">Choose how far scrolling gestures move per remote wheel step. This applies to the four-way scroll pad and two-finger preview scrolling. Left and right use Shift+wheel compatibility because NanoKVM provides one wheel axis.</string>
+    <string name="console_scroll_settings_description">Adjust scrolling speed for the four-way pad and two-finger preview gestures. Left and right use Shift+wheel.\n\nHold the pad until it turns into a joystick. Pull up or down and hold still to keep scrolling. Pull farther to go faster, return to the center to pause, or lift to stop.</string>
     <string name="console_scroll_slower">Slower</string>
     <string name="console_scroll_faster">Faster</string>
     <string name="console_apply">Apply</string>
@@ -178,11 +187,23 @@
     </plurals>
     <string name="console_clipboard_sensitive_hidden">Sensitive clipboard text is hidden</string>
     <string name="console_clipboard_edit_label">Text to send</string>
-    <string name="console_clipboard_edit_hint">Edit the text before sending. Nothing is typed until you tap Send.</string>
+    <string name="console_clipboard_edit_hint">Tap Send to type into the focused remote field.</string>
     <string name="console_clipboard_edit_too_long">That edit exceeds %1$d UTF-8 bytes and was not kept. Shorten the text before sending.</string>
+    <plurals name="console_clipboard_unsupported">
+        <item quantity="one">This keyboard layout can’t type %2$s at character %3$d. Edit the text to send it directly.</item>
+        <item quantity="other">This keyboard layout can’t type %1$d characters, starting with %2$s at character %3$d. Edit the text to send it directly.</item>
+    </plurals>
+    <string name="console_clipboard_unsupported_hidden">This layout can’t type all the characters. Reveal the text to edit it.</string>
+    <string name="console_clipboard_use_browser">Copy via remote browser</string>
+    <string name="console_clipboard_browser_title">Type browser address?</string>
+    <string name="console_clipboard_browser_steps">Focus an empty address bar in the remote browser before tapping Send address. Wait for typing to finish, then press Enter and copy the text from the page.</string>
+    <string name="console_clipboard_browser_privacy">The address contains your text. The browser may save it or send it to a search provider. Avoid private text.</string>
+    <string name="console_clipboard_browser_address">Address to type</string>
+    <string name="console_clipboard_back_to_text">Back to text</string>
+    <string name="console_clipboard_send_address">Send address</string>
     <string name="console_clipboard_reveal_sensitive">Reveal text</string>
     <string name="console_clipboard_hide_sensitive">Hide text</string>
-    <string name="console_clipboard_hid_explanation">NanoKVM will type this as keyboard input into the currently focused remote field. Text is processed in chunks of at most 1,024 UTF-8 bytes as one cancellable operation. It is not a shared or bidirectional clipboard.</string>
+    <string name="console_clipboard_hid_explanation">NanoKVM types into the focused field in chunks of up to 1,024 bytes. You can stop typing at any time.</string>
     <string name="console_clipboard_type_remote">Send</string>
     <string name="console_clipboard_warning_newline">Line breaks will be typed as Shift+Enter. The remote application decides how that shortcut behaves.</string>
     <string name="console_clipboard_warning_tab">Contains tabs that may move remote focus.</string>
@@ -190,12 +211,13 @@
     <string name="console_clipboard_error_title">Clipboard unavailable</string>
     <string name="console_clipboard_unavailable">Android could not read the clipboard. Keep NanoKVM in the foreground and try again.</string>
     <string name="console_clipboard_empty">The Android clipboard does not contain direct plain text.</string>
-    <string name="console_clipboard_rejected">Only one direct plain-text clipboard item can be typed. Rich text, links, files, and shared content providers are not opened.</string>
+    <string name="console_clipboard_rejected">Only one clipboard item with a direct plain-text version can be typed. HTML, links, files, and shared content providers are never opened.</string>
     <string name="console_clipboard_too_long">Clipboard text exceeds NanoKVM’s %1$d-byte retained paste limit and was not retained.</string>
     <string name="console_clipboard_connect_first">Connect to NanoKVM before typing clipboard text.</string>
     <string name="console_clipboard_session_changed">The NanoKVM session changed. Review the clipboard destination again.</string>
 
     <!-- Video settings -->
+    <string name="console_video_preference">%1$s · %2$s</string>
     <string name="console_transport">Transport</string>
     <string name="console_applied_transport">Currently applied: %1$s</string>
     <string name="console_transport_auto">Auto</string>
@@ -211,7 +233,8 @@
     <string name="console_h264_settings">H.264 stream settings</string>
     <string name="console_bitrate_value">%1$d Mbps</string>
     <string name="console_mjpeg_quality">MJPEG quality</string>
-    <string name="console_mjpeg_settings">MJPEG fallback settings</string>
+    <string name="console_mjpeg_settings">MJPEG settings</string>
+    <string name="console_mjpeg_fallback_settings">MJPEG fallback settings</string>
     <string name="console_mjpeg_frame_detection">MJPEG frame-difference detection</string>
     <string name="console_mjpeg_frame_detection_detail">Reduces unchanged MJPEG frames. Off by default; when enabled, each MJPEG start gets one 10-second startup grace period to avoid an initially black preview.</string>
     <string name="console_mjpeg_frame_detection_state_on">Enabled</string>
@@ -249,6 +272,9 @@
     <string name="console_confirm_reset_action">Reset host</string>
     <string name="console_confirm_force_off_action">Force power off</string>
     <string name="console_confirm_ctrl_alt_delete_action">Send Ctrl-Alt-Delete</string>
+    <string name="console_actions_session_group">Session</string>
+    <string name="console_actions_device_group">Appliance</string>
+    <string name="picoclaw_unsupported_firmware">PicoClaw is unavailable on this NanoKVM firmware.</string>
     <string name="console_actions_title">Console actions</string>
     <string name="console_reconnect_stream">Reconnect stream</string>
     <string name="console_reset_keyboard_mouse">Reset keyboard and mouse</string>
@@ -256,9 +282,8 @@
     <string name="console_disconnect_title">Disconnect from %1$s?</string>
     <string name="console_disconnect_detail">Target: %1$s\n\nThis ends the remote session. It does not power off or restart the host.</string>
     <string name="console_retry">Retry</string>
+    <string name="console_sign_in_again">Sign in again</string>
     <string name="console_stop_reconnecting">Stop reconnecting</string>
-    <string name="console_reconnect_progress">Attempt %1$d of %2$d</string>
-    <string name="console_reconnect_delay">Next attempt in %1$s</string>
 
     <!-- Virtual media and Wake-on-LAN -->
     <string name="console_virtual_media">Virtual media</string>
@@ -339,7 +364,8 @@
     <string name="console_key_escape">Remote Esc</string>
     <string name="console_key_tab">Tab</string>
     <string name="console_key_enter">Enter</string>
-    <string name="console_key_backspace">⌫</string>
+    <string name="console_key_shift_enter">Send Shift+Enter</string>
+    <string name="console_key_backspace">Backspace</string>
     <string name="console_key_delete">Del</string>
     <string name="console_key_arrow_left">←</string>
     <string name="console_key_arrow_up">↑</string>
@@ -370,6 +396,15 @@
     <string name="console_move_view_pad_bottom">Move view pad to bottom</string>
     <string name="console_pan_zoom_view">Pan and zoom remote view</string>
     <string name="console_pan_zoom_hint">Drag to pan · pinch to zoom</string>
+    <string name="console_pan_bar_instructions">Show pan bar instructions</string>
+    <string name="console_pan_bar_instructions_description">Show tips for panning and zooming.</string>
+    <string name="console_double_tap_zoom">Double-tap to zoom</string>
+    <string name="console_double_tap_fit">Double-tap to fit</string>
+    <string name="console_quick_zoom">Double-tap zoom</string>
+    <string name="console_quick_zoom_description">Double-tap the pan bar to zoom to this height. Double-tap again to fit.</string>
+    <string name="console_quick_zoom_percent">%1$d%%</string>
+    <string name="console_quick_zoom_action">Zoom to preset</string>
+    <string name="console_quick_zoom_reset">Reset zoom height to %1$d%%</string>
     <string name="console_show_view_controls">Show view controls</string>
     <string name="console_hide_view_controls">Hide view controls</string>
     <string name="console_scroll_remote">Scroll remote computer</string>
@@ -408,6 +443,8 @@
     <string name="console_admin_preview_updates_off">Preview updates: off</string>
     <string name="console_admin_enable_preview">Enable preview updates</string>
     <string name="console_admin_disable_preview">Disable preview updates</string>
+    <string name="console_admin_check_updates">Check for updates</string>
+    <string name="console_admin_checking_updates">Checking for updates…</string>
     <string name="console_admin_install_update">Install update</string>
     <string name="console_admin_system">System</string>
     <string name="console_admin_reboot">Reboot NanoKVM</string>
@@ -493,7 +530,7 @@
     <string name="console_admin_swap_disabled">Off</string>
     <string name="console_admin_swap_megabytes">%1$d MB</string>
     <string name="console_admin_enable_tls">Enable appliance TLS…</string>
-    <string name="console_admin_tls_enable_only">Enable-only. The app never offers a TLS disable action; update this profile to HTTPS after enabling it.</string>
+    <string name="console_admin_tls_enable_only">Enabling TLS can replace the appliance certificate. Review the certificate again if prompted.</string>
     <string name="console_admin_value_reset_hdmi">Reset HDMI once</string>
     <string name="console_admin_value_enable_tls">Enable TLS once</string>
     <string name="console_admin_consequence_hdmi">Video or USB input may pause. Input is released first, the request is sent once, and state-changing requests are read back without replay.</string>
@@ -501,6 +538,8 @@
 
     <!-- Explicitly elevated root terminal and scripts -->
     <string name="console_operator_tools">Operator tools</string>
+    <string name="console_discard_script_draft">Discard the unsaved script draft?</string>
+    <string name="console_discard_script_draft_action">Discard draft</string>
     <string name="console_operator_title">Root terminal and scripts</string>
     <string name="console_operator_root_warning">High risk: NanoKVM opens an unrestricted root shell on the appliance. Commands and scripts can damage the device, expose credentials, or interrupt KVM access. Nothing is sandboxed, replayed, or restored after backgrounding.</string>
     <string name="console_operator_terminal">Root terminal</string>
@@ -512,6 +551,7 @@
     <string name="console_operator_open_terminal">Open root terminal</string>
     <string name="console_operator_close_terminal">Close terminal</string>
     <string name="console_operator_terminal_input">Terminal input (sent once)</string>
+    <string name="console_operator_interrupt">Ctrl+C</string>
     <string name="console_operator_send_input">Send input</string>
     <string name="console_operator_resize_80x24">Resize 80 x 24</string>
     <string name="console_operator_resize_120x40">Resize 120 x 40</string>

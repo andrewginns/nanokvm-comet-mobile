@@ -1,7 +1,9 @@
 package org.nanokvm.video
 
 import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.media.MediaFormat
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -16,6 +18,7 @@ data class H264DecoderConfig(
     val expectedWidth: Int = 1920,
     val expectedHeight: Int = 1080,
     val maxInputSizeBytes: Int = NanoKvmH264FrameParser.DEFAULT_MAX_ACCESS_UNIT_BYTES,
+    val softwareFallback: Boolean = false,
 ) {
     init {
         require(expectedWidth > 0 && expectedHeight > 0) { "Expected video size must be positive" }
@@ -77,7 +80,7 @@ class MediaCodecH264Renderer(
                 id = generation,
                 thread = decoderThread,
                 handler = Handler(decoderThread.looper),
-                queue = H264FrameQueue(queueCapacity),
+                inputs = H264DecoderInputQueue(queueCapacity),
             ).also { activeRun = it }
         }
         dispatchForRun(run) { listener.onStatusChanged(H264RendererStatus.Starting) }
@@ -106,25 +109,24 @@ class MediaCodecH264Renderer(
                 dropReason = H264FrameDropReason.RENDERER_STOPPED,
             )
         }
-        val result = try {
-            run.bootstrap.offer(frame) ?: run.queue.offer(frame)
-        } catch (error: IllegalArgumentException) {
-            failRun(run, error)
-            return H264QueueOfferResult(
-                accepted = false,
-                droppedFrames = 1,
-                dropReason = H264FrameDropReason.MALFORMED_TRANSPORT_FRAME,
-            )
-        }
+        val result = run.inputs.offer(frame)
         if (result.droppedFrames > 0 && result.dropReason != null) {
             dispatchForRun(run) { listener.onFramesDropped(result.droppedFrames, result.dropReason) }
         }
-        run.handler.post { drainInputs(run) }
+        if (result.accepted) run.handler.post { drainInputs(run) }
         return result
     }
 
+    internal fun onMalformedFrame() {
+        val run = synchronized(stateLock) { activeRun } ?: return
+        val discarded = run.inputs.discardLiveFrames()
+        dispatchForRun(run) {
+            listener.onFramesDropped(discarded + 1, H264FrameDropReason.MALFORMED_TRANSPORT_FRAME)
+        }
+    }
+
     fun snapshot(): H264QueueSnapshot = synchronized(stateLock) { activeRun }
-        ?.queue
+        ?.inputs
         ?.snapshot()
         ?: H264QueueSnapshot(
             size = 0,
@@ -138,8 +140,9 @@ class MediaCodecH264Renderer(
         stopAndAwaitRelease()
     }
 
-    /** Detaches immediately and completes after this generation releases its MediaCodec. */
+    /** Detaches immediately and waits for every decoder retired through this call. */
     fun stopAndAwaitRelease(): CompletableFuture<Unit> {
+        val allReleased: CompletableFuture<Unit>
         val (oldRun, stoppedGeneration, releaseCompletion) = synchronized(stateLock) {
             generation++
             val detached = activeRun.also { activeRun = null }
@@ -150,17 +153,17 @@ class MediaCodecH264Renderer(
             } else {
                 null
             }
+            allReleased = releaseBarrier
             Triple(detached, generation, completion)
         }
-        oldRun?.queue?.clearAndAwaitKeyFrame()
-        oldRun?.bootstrap?.clear()
+        oldRun?.inputs?.clear()
         if (oldRun != null && releaseCompletion != null) {
             releaseAsynchronously(oldRun, releaseCompletion)
         }
         dispatchForGeneration(stoppedGeneration) {
             listener.onStatusChanged(H264RendererStatus.Stopped)
         }
-        return releaseCompletion ?: CompletableFuture.completedFuture(Unit)
+        return allReleased.thenApply { it }
     }
 
     override fun close() {
@@ -170,9 +173,6 @@ class MediaCodecH264Renderer(
     private fun configure(run: DecoderRun, surface: Surface, config: H264DecoderConfig) {
         if (!isActive(run)) return
         try {
-            val created = MediaCodec.createDecoderByType(MIME_TYPE)
-            run.codec = created
-            created.setCallback(DecoderCallback(run), run.handler)
             val format = MediaFormat.createVideoFormat(
                 MIME_TYPE,
                 config.expectedWidth,
@@ -180,6 +180,13 @@ class MediaCodecH264Renderer(
             ).apply {
                 setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, config.maxInputSizeBytes)
             }
+            val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+            val preferred = codecs.findDecoderForFormat(format)
+            val name = (if (config.softwareFallback) softwareAlternative(codecs, format, preferred) else preferred)
+                ?: error("No AVC decoder supports ${config.expectedWidth}x${config.expectedHeight}")
+            val created = MediaCodec.createByCodecName(name)
+            run.codec = created
+            created.setCallback(DecoderCallback(run), run.handler)
             created.configure(format, surface, null, 0)
             created.setOnFrameRenderedListener(
                 MediaCodec.OnFrameRenderedListener { codec, presentationTimeUs, _ ->
@@ -191,22 +198,26 @@ class MediaCodecH264Renderer(
             created.start()
             dispatchForRun(run) { listener.onStatusChanged(H264RendererStatus.WaitingForKeyFrame) }
         } catch (error: Throwable) {
-            releaseCodec(run)
+            runCatching { releaseCodec(run) }.onFailure(error::addSuppressed)
             failRun(run, error)
         }
+    }
+
+    /** Look up a different supported decoder on the codec thread, never the UI thread. */
+    private fun softwareAlternative(codecs: MediaCodecList, format: MediaFormat, preferred: String?): String? {
+        if (Build.VERSION.SDK_INT < 29) return null
+        return codecs.codecInfos.firstOrNull { info ->
+            !info.isEncoder && !info.isAlias && info.isSoftwareOnly && info.name != preferred &&
+                info.supportedTypes.any { it.equals(MIME_TYPE, ignoreCase = true) } &&
+                info.getCapabilitiesForType(MIME_TYPE).isFormatSupported(format)
+        }?.name
     }
 
     private fun drainInputs(run: DecoderRun) {
         if (!isActive(run) || run.failed.get()) return
         val activeCodec = run.codec ?: return
         while (run.availableInputIndexes.isNotEmpty() && isActive(run)) {
-            val input = run.bootstrap.poll() ?: run.queue.poll()?.let { frame ->
-                H264DecoderInput(
-                    data = frame.data,
-                    timestampUs = frame.timestampUs,
-                    flags = if (frame.isKeyFrame) H264DecoderInput.KEY_FRAME else H264DecoderInput.NONE,
-                )
-            } ?: return
+            val input = run.inputs.poll() ?: return
             val index = run.availableInputIndexes.removeFirst()
             val buffer = try {
                 activeCodec.getInputBuffer(index)
@@ -216,7 +227,7 @@ class MediaCodecH264Renderer(
             }
             if (buffer == null || buffer.capacity() < input.data.size) {
                 runCatching { activeCodec.queueInputBuffer(index, 0, 0, input.timestampUs, 0) }
-                val discarded = run.queue.clearAndAwaitKeyFrame()
+                val discarded = run.inputs.discardLiveFrames()
                 dispatchForRun(run) {
                     listener.onFramesDropped(
                         discarded + 1,
@@ -243,9 +254,6 @@ class MediaCodecH264Renderer(
                         else -> 0
                     },
                 )
-                if (input.flags == H264DecoderInput.KEY_FRAME) {
-                    run.queue.onExternalKeyFrameQueued()
-                }
             } catch (error: Throwable) {
                 failRun(run, error)
                 return
@@ -274,13 +282,10 @@ class MediaCodecH264Renderer(
     }
 
     private fun releaseAsynchronously(run: DecoderRun, completion: CompletableFuture<Unit>) {
-        val release = {
-            try {
-                releaseCodec(run)
-            } finally {
-                run.thread.quitSafely()
-                completion.complete(Unit)
-            }
+        val release: () -> Unit = {
+            val result = runCatching { releaseCodec(run) }
+            run.thread.quitSafely()
+            result.fold(completion::complete, completion::completeExceptionally)
         }
         if (Looper.myLooper() == run.thread.looper) {
             release()
@@ -295,12 +300,11 @@ class MediaCodecH264Renderer(
 
     private fun releaseCodec(run: DecoderRun) {
         run.availableInputIndexes.clear()
-        val current = run.codec
+        val current = run.codec ?: return
+        // A codec in its error state can reject stop. It must still release its Surface.
+        runCatching { current.stop() }
+        current.release()
         run.codec = null
-        if (current != null) {
-            runCatching { current.stop() }
-            runCatching { current.release() }
-        }
     }
 
     private fun dispatchForRun(run: DecoderRun, block: () -> Unit) {
@@ -352,8 +356,9 @@ class MediaCodecH264Renderer(
 
         override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
             if (!isActive(run) || run.codec !== codec) return
-            val width = format.getInteger(MediaFormat.KEY_WIDTH)
-            val height = format.getInteger(MediaFormat.KEY_HEIGHT)
+            // MediaCodec exposes these output-format keys on Android 8 and later.
+            val width = format.visibleDimension(MediaFormat.KEY_WIDTH, "crop-left", "crop-right")
+            val height = format.visibleDimension(MediaFormat.KEY_HEIGHT, "crop-top", "crop-bottom")
             dispatchForRun(run) {
                 listener.onVideoSizeChanged(width, height)
                 listener.onStatusChanged(H264RendererStatus.Rendering(width, height))
@@ -362,17 +367,27 @@ class MediaCodecH264Renderer(
 
         override fun onError(codec: MediaCodec, error: MediaCodec.CodecException) {
             if (!isActive(run) || run.codec !== codec) return
-            run.queue.clearAndAwaitKeyFrame()
+            run.inputs.clear()
             failRun(run, error, recoverable = error.isRecoverable)
         }
+    }
+
+    private fun MediaFormat.visibleDimension(sizeKey: String, startKey: String, endKey: String): Int {
+        val size = getInteger(sizeKey)
+        if (!containsKey(startKey) || !containsKey(endKey)) return size
+        val (start, end) = try {
+            getInteger(startKey) to getInteger(endKey)
+        } catch (_: ClassCastException) {
+            return size
+        }
+        return if (start >= 0 && end >= start && end < size) end - start + 1 else size
     }
 
     private class DecoderRun(
         val id: Long,
         val thread: HandlerThread,
         val handler: Handler,
-        val queue: H264FrameQueue,
-        val bootstrap: H264DecoderBootstrap = H264DecoderBootstrap(),
+        val inputs: H264DecoderInputQueue,
         var codec: MediaCodec? = null,
         val availableInputIndexes: ArrayDeque<Int> = ArrayDeque(),
         val failed: AtomicBoolean = AtomicBoolean(false),

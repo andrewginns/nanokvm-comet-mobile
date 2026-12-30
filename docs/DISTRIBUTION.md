@@ -1,8 +1,19 @@
 # Publishing a signed GitHub APK
 
-NanoKVM Mobile and Comet Mobile each distribute a signed APK through this repository's GitHub Releases. NanoKVM uses `vX.Y.Z` tags. Comet uses `comet-vX.Y.Z` and publishes with `--latest=false`. Select the product's source tag, signing lineage and preceding APK for each update. The instructions below describe the NanoKVM lineage. Use the tagged per-product guide for both releases. [Shared distribution guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.21/docs/DISTRIBUTION.md)
+Start with the [APK workflow](APK_WORKFLOW.md). For a phone test, stage the
+production-signed Comet APK and checksum in an unpublished GitHub draft.
+On approval, publish the exact tested APK and prepare the corresponding
+NanoKVM release. Each app has its own version, tag, key and predecessor.
 
-## Signing model
+## Choose the product
+
+The release evidence, signing and reproducibility scripts accept `-Target nano` (default) or `-Target comet`. Use the version and package in `release/targets/<target>.properties`. NanoKVM uses `vX.Y.Z` tags and the historical root signing record. Comet uses `comet-vX.Y.Z` tags and `release/comet/production-signing-lineage.json`. Both products now use this source repository. Mark Comet releases with `--latest=false`.
+
+Pass an explicit `-Target` to retain strict build evidence under `dist/<target>/<version>/`. Existing NanoKVM commands that omit the target continue writing to `dist/`.
+
+Comet's production lineage starts at 0.1.3 (4) with the certificate used by the 0.1.2 (3) device-test APK. Its existing keystore alias is `comet-device-test`. For the first production build, use `-Target comet -FirstProductionRelease` with the guarded signer and verify the signed result against the retained device-test APK. For subsequent production updates, record and pass the exact preceding production APK.
+
+## NanoKVM signing model
 
 Public updates use the long-lived production certificate recorded in
 `release/production-signing-lineage.json`. Keep the private keystore and its
@@ -23,18 +34,31 @@ accounts.
 a completely new public signing lineage. It must never be used for an ordinary
 update or as a recovery shortcut when the existing production key is missing.
 
+## Unattended signing on the local Windows account
+
+Use PowerShell 7.2 or later. Enroll the existing keystore once from a local terminal under the account that signs releases. Use a dedicated, access-controlled directory per keystore. The enrollment command accepts a masked prompt and writes a current-user Windows DPAPI envelope called `password.dpapi` beside the key. For a keystore with a distinct entry password, add `-SeparateKeyPassword` at enrollment. The existing NanoKVM and Comet keys use separate directories.
+
+```powershell
+.\scripts\register-local-signing-password.ps1 -KeystorePath 'C:\protected\NanoKVM-Mobile-production.keystore'
+```
+
+For subsequent local releases, the guarded `sign-production-apk.ps1` invocation below automatically uses the enrolled credential with PowerShell 7.2 or later. Use a clean release tag that includes this change. Add `-Unattended` when starting an automated build so a missing credential fails immediately. The interactive prompt is the default for an unenrolled keystore. After the existing release and key-custody checks, the helper supplies the password directly to the verified Android signer through its standard input.
+
+DPAPI protects the saved password on disk. Processes running as the same Windows user can decrypt it. Keep the existing independent recovery copies of the keystore and password for recovery on another account or machine. Signing a candidate and publishing it remain separate release steps. [Windows DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata) · [Android signer password inputs](https://developer.android.com/tools/apksigner)
+
 ## Prepare a release
 
 1. Increase `versionName` and `versionCode`; never reuse a published code for
    different bytes.
 2. Update the changelog, dependency inventory, privacy/security documents, and
    third-party notices when affected.
-3. Run the strict build and applicable device/appliance checks in
-   [Testing](TESTING.md) and [the release checklist](RELEASE_CHECKLIST.md).
-4. Commit the public signing-lineage record, freeze a clean source commit, and
-   create an annotated or signed release tag.
+3. Run focused checks for affected behavior as described in [Testing](TESTING.md).
+4. Commit the public signing-lineage record, freeze a clean source commit and
+   create a local annotated or signed release tag. Run the guarded build once
+   from this tag. Complete [the release checklist](RELEASE_CHECKLIST.md)
+   before publication.
 
-For every release after v0.3.6, the lineage record's `previousProduction` entry
+For each update, the lineage record's `previousProduction` entry
 must identify the exact preceding public version name/code and APK SHA-256. The
 signing helper compares that record with the supplied preceding APK before it
 uses the private key.
@@ -42,10 +66,12 @@ uses the private key.
 ## Build evidence and sign
 
 Run the guarded PowerShell helpers from the frozen tag with JDK 21 and Android
-Build Tools 36.0.0. Substitute the actual paths and tag:
+Build Tools 36.0.0. Use the [fast local option](APK_WORKFLOW.md#faster-repeat-builds)
+for routine builds on the trusted workstation. Pass the same explicit target
+to both helpers. The example below shows the NanoKVM paths.
 
 ```powershell
-.\scripts\write-unsigned-release-evidence.ps1 `
+.\scripts\write-unsigned-release-evidence.ps1 -Target nano `
     -SourceTag 'vX.Y.Z' `
     -JavaPath 'C:\path\to\jdk-21\bin\java.exe' `
     -BuildToolsPath 'C:\path\to\Android\Sdk\build-tools\36.0.0'
@@ -59,9 +85,9 @@ lint results, manifest, dependency graph, canonical SBOM, profiles, and R8
 outputs. Then sign only those reviewed bytes:
 
 ```powershell
-.\scripts\sign-production-apk.ps1 `
+.\scripts\sign-production-apk.ps1 -Target nano `
     -SourceTag 'vX.Y.Z' `
-    -UnsignedEvidencePath '.\dist\NanoKVM-Mobile-X.Y.Z-vNN-unsigned-evidence.json' `
+    -UnsignedEvidencePath '.\dist\nano\X.Y.Z\NanoKVM-Mobile-X.Y.Z-vNN-unsigned-evidence.json' `
     -ExpectedEvidenceSha256 '<reviewed-evidence-sha256>' `
     -JavaPath 'C:\path\to\jdk-21\bin\java.exe' `
     -BuildToolsPath 'C:\path\to\Android\Sdk\build-tools\36.0.0' `
@@ -70,8 +96,7 @@ outputs. Then sign only those reviewed bytes:
     -PreviousProductionApk 'C:\evidence\previous-release.apk'
 ```
 
-`-FirstProductionRelease` applied only to v0.3.6 and must not be used for a
-normal update. The signer rejects dirty or untagged source, repository-local
+`-FirstProductionRelease` applies only to each target's recorded first production version. The signer rejects dirty or untagged source, repository-local
 keys, changed evidence, a wrong package/version/signer, debuggable inputs,
 missing v2/v3 signatures, failed alignment, and existing output paths.
 
@@ -127,3 +152,16 @@ an update from the preceding public APK on a physical phone.
 If a signing, trust, credential, unintended-input, data-loss, licence, or source
 defect is found, preserve evidence, publish a clear advisory, and withdraw or
 supersede the artifact. Never replace assets silently or reuse the version code.
+
+## ARM64 download experiment
+
+The standard build produces the universal APK. To measure a separate ARM64-only build locally, run the release assembly with the experimental property in a separate checkout or preserve the universal output before rebuilding.
+
+`.\gradlew.bat -Pnanokvm.experimentalArm64Apk=true --dependency-verification=strict :app:assembleNanoRelease`
+
+The resulting unsigned APK is for size and alignment checks. Any published alternative belongs to the same release version and production signing lineage as the universal APK, carries its own checksum and provenance, and must pass the in-place upgrade matrix on an ARM64 phone. Keep the universal APK available for all supported ABIs.
+
+In the November 2026 audit, the ARM64-only unsigned build was 11,730,758
+bytes and the default universal build was 33,628,595 bytes. Both used
+`org.nanokvm.mobile` and passed the 16 KiB APK alignment check. The ARM64
+variant is still a local build experiment.

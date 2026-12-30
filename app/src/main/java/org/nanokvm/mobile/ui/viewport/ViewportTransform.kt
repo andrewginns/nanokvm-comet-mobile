@@ -3,6 +3,8 @@ package org.nanokvm.mobile.ui.viewport
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import org.nanokvm.mobile.data.DEFAULT_QUICK_ZOOM_PERCENT
+import org.nanokvm.mobile.data.normalizeQuickZoomPercent
 
 private const val HID_ABSOLUTE_MAX = 32_767f
 
@@ -32,6 +34,7 @@ enum class ViewportScaleMode {
     Fit,
     ActualSize,
     Custom,
+    QuickZoom,
 }
 
 /**
@@ -39,7 +42,8 @@ enum class ViewportScaleMode {
  *
  * Fit is recomputed for each viewport, ActualSize maps one remote pixel to one local pixel, and
  * Custom stores an absolute source-pixel-to-local-pixel scale. Keeping Custom absolute prevents a
- * window resize from silently changing the user's selected scale.
+ * window resize from silently changing the user's selected scale. QuickZoom follows the
+ * visible height across window changes until a manual pinch switches back to Custom.
  */
 data class ViewportTransform(
     val remoteWidth: Int,
@@ -48,6 +52,8 @@ data class ViewportTransform(
     val scaleMode: ViewportScaleMode = ViewportScaleMode.Fit,
     val customScale: Float = 1f,
     val pan: FloatPoint = FloatPoint(0f, 0f),
+    val quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
+    val keyboardScale: Float? = null,
 ) {
     val fitScale: Float
         get() = min(
@@ -64,11 +70,33 @@ data class ViewportTransform(
 
     val contentScale: Float
         get() = when (scaleMode) {
-            ViewportScaleMode.Fit -> fitScale
+            ViewportScaleMode.Fit -> keyboardScale ?: fitScale
+            ViewportScaleMode.QuickZoom -> keyboardScale ?: quickZoomScale
             ViewportScaleMode.ActualSize -> ACTUAL_SIZE_SCALE
             ViewportScaleMode.Custom -> customScale.takeIf { it.isFinite() && it > 0f }
                 ?: ACTUAL_SIZE_SCALE
         }
+
+    private val quickZoomScale: Float
+        get() {
+            val target = viewport.height * normalizeQuickZoomPercent(quickZoomPercent) / 100f / remoteHeight
+            // A height-bound landscape frame already fills the target. Still offer a useful zoom-in.
+            return if ((target - fitScale) * remoteHeight > 1f) min(target, maximumCustomScale) else fitScale * 1.5f
+        }
+
+    val quickZoomReturnsToFit: Boolean get() = scaleMode == ViewportScaleMode.QuickZoom || contentScale >= quickZoomScale
+
+    /** Use spare letterbox space to clear a docked bar without cropping another edge. */
+    fun toggleQuickZoom(topInset: Float = 0f, bottomInset: Float = 0f): ViewportTransform {
+        if (quickZoomReturnsToFit) return fit()
+        val margin = max(0f, (viewport.height - remoteHeight * quickZoomScale) / 2f)
+        val shift = max(0f, topInset - margin) - max(0f, bottomInset - margin)
+        return copy(
+            scaleMode = ViewportScaleMode.QuickZoom,
+            keyboardScale = null,
+            pan = FloatPoint(0f, shift.coerceIn(-margin, margin)),
+        ).clampPan()
+    }
 
     /** Compatibility value for callers that display zoom relative to the current fit scale. */
     val zoom: Float get() = contentScale / fitScale
@@ -101,11 +129,13 @@ data class ViewportTransform(
 
     fun fit(): ViewportTransform = copy(
         scaleMode = ViewportScaleMode.Fit,
+        keyboardScale = null,
         pan = FloatPoint(0f, 0f),
     )
 
     fun actualSize(): ViewportTransform = copy(
         scaleMode = ViewportScaleMode.ActualSize,
+        keyboardScale = null,
         pan = FloatPoint(0f, 0f),
     ).clampPan()
 
@@ -126,17 +156,36 @@ data class ViewportTransform(
     fun withViewport(size: FloatSize): ViewportTransform = copy(viewport = size).clampPan()
 
     /** Resizes the local viewport without moving the remote pixel currently at its centre. */
-    fun withViewportPreservingCenter(size: FloatSize): ViewportTransform {
+    fun withViewportPreservingCenter(
+        size: FloatSize,
+        quickZoomPercent: Int = this.quickZoomPercent,
+        keyboardVisible: Boolean = false,
+    ): ViewportTransform {
         val oldCentre = FloatPoint(viewport.width / 2f, viewport.height / 2f)
-        val remoteCentre = screenToRemote(oldCentre) ?: return withViewport(size)
-        val resized = copy(viewport = size)
+        // The accessory row and IME change height in separate layout passes.
+        // Preserve adaptive scales while typing, but refit on rotation or preset changes.
+        val holdScale = keyboardVisible && size.width == viewport.width &&
+            quickZoomPercent == this.quickZoomPercent &&
+            (scaleMode == ViewportScaleMode.Fit || scaleMode == ViewportScaleMode.QuickZoom)
+        val resized = copy(
+            viewport = size,
+            quickZoomPercent = quickZoomPercent,
+            keyboardScale = if (holdScale) contentScale else null,
+        )
+        val remoteCentre = screenToRemote(oldCentre) ?: return resized.clampPan()
         val scale = resized.contentScale
         val centredLeft = (size.width - remoteWidth * scale) / 2f
         val centredTop = (size.height - remoteHeight * scale) / 2f
+        val centreY = size.height / 2f - centredTop - remoteCentre.y * scale
+        // A previous dock offset can push the top out of view when raising the preset to 100%.
+        // Preserve free vertical panning for normal resizes, including the keyboard opening.
+        val presetChanged = scaleMode == ViewportScaleMode.QuickZoom &&
+            this.quickZoomPercent != quickZoomPercent
+        val margin = max(0f, centredTop)
         return resized.copy(
             pan = FloatPoint(
                 x = size.width / 2f - centredLeft - remoteCentre.x * scale,
-                y = size.height / 2f - centredTop - remoteCentre.y * scale,
+                y = if (presetChanged) centreY.coerceIn(-margin, margin) else centreY,
             ),
         ).clampPan()
     }
@@ -175,6 +224,7 @@ data class ViewportTransform(
         val centeredTop = (viewport.height - remoteHeight * newScale) / 2f
         return copy(
             scaleMode = ViewportScaleMode.Custom,
+            keyboardScale = null,
             customScale = newScale,
             pan = FloatPoint(
                 focalPoint.x - centeredLeft - oldRemote.x * newScale,

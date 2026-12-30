@@ -2,6 +2,7 @@ package org.nanokvm.mobile.ui
 
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
+import org.nanokvm.video.NanoKvmVideoFailureReason
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import org.nanokvm.mobile.R
@@ -30,9 +31,13 @@ internal fun ConnectionFailure.displayText(): String = when (this) {
         stringResource(R.string.console_failure_certificate_date_invalid)
     ConnectionFailure.CertificateInspectionFailed ->
         stringResource(R.string.console_failure_certificate_inspection_failed)
-    is ConnectionFailure.RequestRejected -> responseCode?.let { code ->
+    is ConnectionFailure.RequestRejected -> when (responseCode) {
+        401, 403 -> stringResource(R.string.comet_login_rejected)
+        429 -> stringResource(R.string.comet_rate_limited)
+        else -> responseCode?.let { code ->
         stringResource(R.string.console_failure_request_rejected_code, code)
     } ?: stringResource(R.string.console_failure_request_rejected)
+    }
     ConnectionFailure.UnsupportedApplicationVersion ->
         stringResource(R.string.console_failure_unsupported_application_version)
     ConnectionFailure.ProtocolError -> stringResource(R.string.console_failure_protocol_error)
@@ -49,6 +54,7 @@ internal fun CertificatePresentationReason.displayText(): String = stringResourc
 @StringRes
 internal fun certificatePresentationReasonResource(reason: CertificatePresentationReason): Int =
     when (reason) {
+        CertificatePresentationReason.NameMismatch -> R.string.comet_name_mismatch
         CertificatePresentationReason.NotTrustedByAndroid ->
             R.string.certificate_reason_not_trusted
         CertificatePresentationReason.TrustedByAndroid ->
@@ -101,6 +107,7 @@ internal fun ConsoleMessage.displayText(): String = when (this) {
         R.string.console_message_authenticating_destination,
         authority,
     )
+    ConsoleMessage.NoHdmiSignal -> stringResource(R.string.comet_no_hdmi)
     ConsoleMessage.ConnectedToNanoKvm -> stringResource(R.string.console_message_connected)
     ConsoleMessage.PausedInBackground ->
         stringResource(R.string.console_message_paused_in_background)
@@ -111,6 +118,7 @@ internal fun ConsoleMessage.displayText(): String = when (this) {
     )
     ConsoleMessage.ConnectBeforeChangingVideoSettings ->
         stringResource(R.string.console_message_connect_before_video_settings)
+    is ConsoleMessage.AdministrationReconnectResult -> notice.displayText()
     ConsoleMessage.ApplyingVideoSettings ->
         stringResource(R.string.console_message_applying_video_settings)
     ConsoleMessage.VideoSettingsApplied ->
@@ -122,32 +130,6 @@ internal fun ConsoleMessage.displayText(): String = when (this) {
     is ConsoleMessage.ClipboardTextOutsideByteLimit -> stringResource(
         R.string.console_message_clipboard_byte_limit,
         maximumBytes,
-    )
-    ConsoleMessage.PreparingToReconnect ->
-        stringResource(R.string.console_message_preparing_reconnect)
-    is ConsoleMessage.ReconnectAttempt -> stringResource(
-        R.string.console_message_reconnect_attempt,
-        attempt,
-        maximumAttempts,
-    )
-    is ConsoleMessage.ReconnectAttemptDelayed -> stringResource(
-        R.string.console_message_reconnect_attempt_delayed,
-        attempt,
-        maximumAttempts,
-        pluralStringResource(
-            R.plurals.console_message_reconnect_delay,
-            delaySeconds,
-            delaySeconds,
-        ),
-    )
-    is ConsoleMessage.ReconnectStopped -> stringResource(
-        R.string.console_message_reconnect_stopped,
-        pluralStringResource(
-            R.plurals.console_message_reconnect_attempt_count,
-            attempts,
-            attempts,
-        ),
-        failure.displayText(),
     )
     ConsoleMessage.ReconnectCancelled ->
         stringResource(R.string.console_message_reconnect_cancelled)
@@ -195,12 +177,26 @@ internal fun ConsoleMessage.displayText(): String = when (this) {
         R.string.console_message_video_fallback,
         from.displayText(),
         to.displayText(),
+        reason.displayText(),
+    )
+    is ConsoleMessage.VideoFailed -> stringResource(
+        R.string.console_message_video_failed,
+        transport.displayText(),
+        reason.displayText(),
     )
     ConsoleMessage.MjpegFrameDetectionUnavailable ->
         stringResource(R.string.console_message_mjpeg_detection_unavailable)
     ConsoleMessage.MjpegFrameDetectionNotAcknowledged ->
         stringResource(R.string.console_message_mjpeg_detection_not_acknowledged)
 }
+
+@Composable
+internal fun ConsoleMessage.VideoFallback.progressText(): String =
+    if (reason == NanoKvmVideoFailureReason.FirstFrameTimeout) {
+        stringResource(R.string.console_message_video_fallback_progress, from.displayText(), to.displayText())
+    } else {
+        displayText()
+    }
 
 @Composable
 internal fun AppNotice.displayText(): String = when (this) {
@@ -220,9 +216,12 @@ internal fun profileStorageIssueMessageResource(issue: ProfileStorageIssue): Int
 @StringRes
 internal fun simpleNoticeResource(notice: SimpleNotice): Int = when (notice) {
     SimpleNotice.ScrollSensitivitySaveFailed -> R.string.notice_scroll_sensitivity_save_failed
+    SimpleNotice.ConsoleDefaultSaveFailed -> R.string.notice_console_default_save_failed
     SimpleNotice.ThemePreferenceSaveFailed -> R.string.notice_theme_preference_save_failed
     SimpleNotice.DeviceColourPreferenceSaveFailed ->
         R.string.notice_device_colour_preference_save_failed
+    SimpleNotice.ReconnectPreferenceSaveFailed -> R.string.notice_reconnect_preference_save_failed
+    SimpleNotice.LastConnectionSaveFailed -> R.string.notice_last_connection_save_failed
     SimpleNotice.MjpegFrameDetectionPreferenceSaveFailed ->
         R.string.notice_mjpeg_detection_preference_save_failed
     SimpleNotice.ProfileSaveFailed -> R.string.notice_profile_save_failed
@@ -290,4 +289,14 @@ internal fun credentialNoticeResource(notice: CredentialNotice): Int = when (not
         R.string.notice_credential_authentication_start_failed
     CredentialNotice.AuthenticationFailedUsePassword ->
         R.string.notice_credential_authentication_failed
+}
+
+@Composable
+private fun NanoKvmVideoFailureReason.displayText(): String = when (this) {
+    NanoKvmVideoFailureReason.Unavailable -> stringResource(R.string.console_video_reason_unavailable)
+    NanoKvmVideoFailureReason.FirstFrameTimeout -> stringResource(R.string.console_video_reason_first_frame)
+    NanoKvmVideoFailureReason.Stalled -> stringResource(R.string.console_video_reason_stalled)
+    NanoKvmVideoFailureReason.Decoder -> stringResource(R.string.console_video_reason_decoder)
+    NanoKvmVideoFailureReason.Transport -> stringResource(R.string.console_video_reason_transport)
+    is NanoKvmVideoFailureReason.HttpRejected -> stringResource(R.string.console_video_reason_http, statusCode)
 }

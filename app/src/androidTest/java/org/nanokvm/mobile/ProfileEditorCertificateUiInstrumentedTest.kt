@@ -1,12 +1,14 @@
 package org.nanokvm.mobile
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.espresso.Espresso.closeSoftKeyboard
@@ -21,6 +23,40 @@ import org.nanokvm.mobile.ui.theme.NanoKvmTheme
 class ProfileEditorCertificateUiInstrumentedTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun pastingAnOriginRequiresReviewAndRejectsAnInvalidPortWithoutTruncatingIt() {
+        val saved = mutableListOf<HostProfile>()
+        composeRule.setContent {
+            NanoKvmTheme {
+                ProfileEditorScreen(
+                    initial = HostProfile(host = ""),
+                    isNew = true,
+                    hasSavedPassword = false,
+                    onSave = { saved += it },
+                    onDelete = null,
+                    onRemoveSavedPassword = {},
+                    onForgetCertificate = {},
+                    onCancel = {},
+                )
+            }
+        }
+        composeRule.onAllNodes(hasSetTextAction())[1].performTextReplacement("https://127.0.0.1:8443")
+        composeRule.onNodeWithText("Use 127.0.0.1 as the host and 8443 as the port.").assertExists()
+        composeRule.onNodeWithText("Fill host and port").performScrollTo().performClick()
+        composeRule.onNodeWithText("127.0.0.1").assertExists()
+        composeRule.onNodeWithText("8443").performTextReplacement("123456")
+        composeRule.onNodeWithText("Enter a port from 1 to 65535").assertExists()
+        composeRule.onNodeWithText("123456").performTextReplacement("")
+        composeRule.onNodeWithText("Enter a port from 1 to 65535").assertExists()
+        assertTrue(saved.isEmpty())
+        composeRule.onAllNodes(hasSetTextAction())[2].performTextReplacement("8443")
+        closeSoftKeyboard()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("profile-editor-list").performScrollToNode(hasText("Save connection"))
+        composeRule.onNodeWithText("Save connection").assertIsDisplayed().performClick()
+        assertEquals("https://127.0.0.1:8443", saved.single().baseUrl)
+    }
 
     @Test
     fun forgettingCertificateDoesNotSubmitInvalidOrUnrelatedDraftFields() {

@@ -1,5 +1,6 @@
 [CmdletBinding()]
 param(
+    [ValidateSet("nano", "comet")][string]$Target = "nano",
     [Parameter(Mandatory = $true)]
     [string]$SourceTag,
 
@@ -24,7 +25,8 @@ param(
     [string]$LineagePath,
     [string]$OutputPath,
     [string]$PreviousProductionApk,
-    [switch]$FirstProductionRelease
+    [switch]$FirstProductionRelease,
+    [switch]$Unattended
 )
 
 Set-StrictMode -Version Latest
@@ -148,12 +150,12 @@ function Get-VerifiedSigner {
     }
     $signerMatches = [regex]::Matches(
         $signatureOutput,
-        "Signer #[0-9]+ certificate SHA-256 digest:\s*([0-9a-fA-F]+)"
+        '(?m)^(?:Signer #1|V[0-9.]+ Signer:) certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\r?$'
     )
-    if ($signerMatches.Count -ne 1) {
+    if ($signatureOutput -notmatch '(?m)^Number of signers: 1\r?$' -or $signerMatches.Count -ne 1) {
         throw "Expected exactly one APK signer for $Apk; found $($signerMatches.Count)."
     }
-    $subjectMatch = [regex]::Match($signatureOutput, 'Signer #1 certificate DN:\s*(.+)')
+    $subjectMatch = [regex]::Match($signatureOutput, '(?m)^(?:Signer #1|V[0-9.]+ Signer:) certificate DN:\s*(.+)')
     return [pscustomobject]@{
         sha256 = $signerMatches[0].Groups[1].Value.ToLowerInvariant()
         subject = $(if ($subjectMatch.Success) { $subjectMatch.Groups[1].Value.Trim() } else { "" })
@@ -193,141 +195,7 @@ function Resolve-EvidenceArtifact {
     return $resolved
 }
 
-function Assert-NoReparsePointInPath {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Path
-    )
-
-    $fullPath = [IO.Path]::GetFullPath($Path)
-    $root = [IO.Path]::GetPathRoot($fullPath)
-    $current = $root
-    $components = $fullPath.Substring($root.Length).Split(
-        [char[]]@('\', '/'),
-        [StringSplitOptions]::RemoveEmptyEntries
-    )
-    foreach ($component in $components) {
-        $current = Join-Path $current $component
-        $item = Get-Item -LiteralPath $current -Force
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Production signing paths must not traverse a junction or symbolic link: $current"
-        }
-    }
-}
-
-function Assert-SingleHardLink {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Path
-    )
-
-    if (-not ("NanoKvmRelease.NativeMethods" -as [type])) {
-        Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
-
-namespace NanoKvmRelease {
-    [StructLayout(LayoutKind.Sequential)]
-    public struct ByHandleFileInformation {
-        public uint FileAttributes;
-        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
-        public uint VolumeSerialNumber;
-        public uint FileSizeHigh;
-        public uint FileSizeLow;
-        public uint NumberOfLinks;
-        public uint FileIndexHigh;
-        public uint FileIndexLow;
-    }
-
-    public static class NativeMethods {
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        public static extern bool GetFileInformationByHandle(
-            SafeFileHandle file,
-            out ByHandleFileInformation information
-        );
-    }
-}
-'@
-    }
-
-    $stream = [IO.File]::Open(
-        $Path,
-        [IO.FileMode]::Open,
-        [IO.FileAccess]::Read,
-        [IO.FileShare]::Read
-    )
-    try {
-        $information = New-Object NanoKvmRelease.ByHandleFileInformation
-        $inspected = [NanoKvmRelease.NativeMethods]::GetFileInformationByHandle(
-            $stream.SafeFileHandle,
-            [ref]$information
-        )
-        if (-not $inspected) {
-            $errorCode = [Runtime.InteropServices.Marshal]::GetLastWin32Error()
-            $errorMessage = (New-Object ComponentModel.Win32Exception($errorCode)).Message
-            throw "Could not verify the production-keystore link count: $errorMessage ($errorCode)."
-        }
-        if ($information.NumberOfLinks -ne 1) {
-            throw (
-                "The production keystore must have exactly one filesystem link; " +
-                "found $($information.NumberOfLinks)."
-            )
-        }
-    } finally {
-        $stream.Dispose()
-    }
-}
-
-function Assert-ProtectedAcl {
-    param(
-        [Parameter(Mandatory = $true)]
-        [string]$Path,
-
-        [switch]$RequireProtectedInheritance
-    )
-
-    $acl = Get-Acl -LiteralPath $Path
-    $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $systemSid = "S-1-5-18"
-    $administratorsSid = "S-1-5-32-544"
-    $allowedSids = @($currentSid, $systemSid, $administratorsSid)
-    $ownerSid = ([Security.Principal.NTAccount]$acl.Owner).Translate(
-        [Security.Principal.SecurityIdentifier]
-    ).Value
-    if ($ownerSid -ne $currentSid) {
-        throw "The protected signing path must be owned by the signing account: $Path"
-    }
-    if ($RequireProtectedInheritance -and -not $acl.AreAccessRulesProtected) {
-        throw "The protected keystore directory must disable inherited NTFS permissions."
-    }
-
-    $currentAccountHasFullControl = $false
-    foreach ($rule in $acl.Access) {
-        if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) {
-            continue
-        }
-        $ruleSid = $rule.IdentityReference.Translate(
-            [Security.Principal.SecurityIdentifier]
-        ).Value
-        if ($ruleSid -notin $allowedSids) {
-            throw "The protected signing path grants access to an unexpected identity: $($rule.IdentityReference)"
-        }
-        if (
-            $ruleSid -eq $currentSid -and
-            (($rule.FileSystemRights -band [Security.AccessControl.FileSystemRights]::FullControl) -eq
-                [Security.AccessControl.FileSystemRights]::FullControl)
-        ) {
-            $currentAccountHasFullControl = $true
-        }
-    }
-    if (-not $currentAccountHasFullControl) {
-        throw "The signing account requires FullControl on the protected signing path: $Path"
-    }
-}
+. (Join-Path $PSScriptRoot 'private\production-signing.ps1')
 
 function Resolve-ReleaseInputPath {
     param(
@@ -351,6 +219,10 @@ if ($FirstProductionRelease.IsPresent -eq [bool]$PreviousProductionApk) {
 }
 
 $repository = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+. (Join-Path $PSScriptRoot 'private\release-target.ps1')
+$product = Get-ReleaseTarget -Repository $repository -Target $Target
+$artifactName = $product.ArtifactName
+
 $repositoryPrefix = $repository.TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
 $gitStatusResult = Invoke-NativeCapture `
     -FilePath "git.exe" `
@@ -363,16 +235,9 @@ if ($gitStatus) {
     throw "Production signing requires a clean worktree at the exact source tag."
 }
 
-$rootBuild = Get-Content -Raw (Join-Path $repository "build.gradle.kts")
-$appBuild = Get-Content -Raw (Join-Path $repository "app\build.gradle.kts")
-$versionNameMatch = [regex]::Match($rootBuild, '(?m)^\s*version\s*=\s*"([^"]+)"')
-$versionCodeMatch = [regex]::Match($appBuild, '(?m)^\s*versionCode\s*=\s*([0-9]+)')
-if (-not $versionNameMatch.Success -or -not $versionCodeMatch.Success) {
-    throw "Could not determine the source version name/code from the Gradle build files."
-}
-$sourceVersionName = $versionNameMatch.Groups[1].Value
-$sourceVersionCode = [long]$versionCodeMatch.Groups[1].Value
-$canonicalTag = "v$sourceVersionName"
+$sourceVersionName = $product.VersionName
+$sourceVersionCode = $product.VersionCode
+$canonicalTag = $product.Tag
 if ($SourceTag -cne $canonicalTag) {
     throw "The canonical release tag for source version $sourceVersionName is $canonicalTag."
 }
@@ -407,7 +272,7 @@ if (
 }
 
 if (-not $LineagePath) {
-    $LineagePath = Join-Path $repository "release\production-signing-lineage.json"
+    $LineagePath = Join-Path $repository $product.Lineage
 }
 $resolvedLineage = Resolve-ReleaseInputPath -Path $LineagePath -Repository $repository
 if (-not $resolvedLineage.StartsWith($repositoryPrefix, [StringComparison]::OrdinalIgnoreCase)) {
@@ -424,7 +289,7 @@ $lineage = Get-Content -Raw -LiteralPath $resolvedLineage | ConvertFrom-Json
 $previousLineageProperty = $lineage.PSObject.Properties["previousProduction"]
 if (
     $lineage.schemaVersion -ne 1 -or
-    $lineage.package -ne "org.nanokvm.mobile" -or
+    $lineage.package -ne $product.ApplicationId -or
     $lineage.keyAlias -cne $KeyAlias -or
     [long]$lineage.firstProductionVersionCode -le 0 -or
     [string]::IsNullOrWhiteSpace([string]$lineage.firstProductionVersionName) -or
@@ -510,7 +375,7 @@ if (
     $evidence.schemaVersion -ne 2 -or
     $evidence.sourceTag -cne $SourceTag -or
     $evidence.sourceCommit -ne $headCommit -or
-    $evidence.package -ne "org.nanokvm.mobile" -or
+    $evidence.package -ne $product.ApplicationId -or
     $evidence.versionName -ne $sourceVersionName -or
     [long]$evidence.versionCode -ne $sourceVersionCode -or
     [int]$evidence.minimumSdk -ne 26 -or
@@ -626,6 +491,11 @@ $forbiddenDevelopmentSigners = @(
     "7f2e5128eb089159536803992e381aa830d0e7a2d9601fac0048e3821ea02746",
     "149d694db3d3b0d86849d1f99a570fb78c11627739494aa8c4e04eec6e276002"
 )
+if ($Target -eq 'comet') {
+    $nanoLineage = Get-Content -Raw (Join-Path $repository 'release/production-signing-lineage.json') | ConvertFrom-Json
+    $forbiddenDevelopmentSigners += $nanoLineage.signingCertificateSha256
+    $forbiddenDevelopmentSigners += ([string]$env:COMET_DEVELOPMENT_SIGNER_SHA256).Replace(':','').ToLowerInvariant()
+}
 if ($normalizedExpectedSigner -in $forbiddenDevelopmentSigners) {
     throw "A development/debug certificate cannot establish the production signing lineage."
 }
@@ -687,10 +557,19 @@ Assert-ProtectedAcl `
     -Path (Split-Path -Parent $resolvedKeystore) `
     -RequireProtectedInheritance
 Assert-ProtectedAcl -Path $resolvedKeystore
+$localPasswordFile = Join-Path (Split-Path -Parent $resolvedKeystore) 'password.dpapi'
+if ($Unattended -and $PSVersionTable.PSVersion -lt [version]'7.2') {
+    throw 'Unattended signing requires PowerShell 7.2 or later.'
+}
+$useLocalPassword = $PSVersionTable.PSVersion -ge [version]'7.2' -and
+    (Test-Path -LiteralPath $localPasswordFile -PathType Leaf)
+if ($Unattended -and -not $useLocalPassword) {
+    throw 'Enroll the local signing credential once before requesting unattended signing.'
+}
 
 if (-not $OutputPath) {
     $OutputPath = Join-Path $repository (
-        "dist\NanoKVM-Mobile-$sourceVersionName-v$sourceVersionCode.apk"
+        "dist\$artifactName-$sourceVersionName-v$sourceVersionCode.apk"
     )
 }
 if ([IO.Path]::IsPathRooted($OutputPath)) {
@@ -750,7 +629,6 @@ try {
         throw "zipalign failed with exit code $alignmentExitCode."
     }
 
-    Write-Output "apksigner will prompt for the keystore/key password; it is not accepted as a script argument."
     $signingArguments = @(
         "-jar", $apkSignerJar,
         "sign",
@@ -762,10 +640,15 @@ try {
         $stagedAligned
     )
     $signingExitCode = 1
-    Invoke-NativeInteractive `
-        -FilePath $resolvedJava `
-        -Arguments $signingArguments `
-        -ExitCode ([ref]$signingExitCode)
+    if ($useLocalPassword) {
+        . (Join-Path $PSScriptRoot 'private\local-signing-password.ps1')
+        $signingExitCode = Invoke-ApkSignerWithLocalPassword -Java $resolvedJava `
+            -SigningArguments $signingArguments -PasswordFile $localPasswordFile
+    } else {
+        Write-Output 'apksigner will prompt for the keystore/key password.'
+        Invoke-NativeInteractive -FilePath $resolvedJava -Arguments $signingArguments `
+            -ExitCode ([ref]$signingExitCode)
+    }
     if ($signingExitCode -ne 0) {
         throw "APK signing failed with exit code $signingExitCode."
     }

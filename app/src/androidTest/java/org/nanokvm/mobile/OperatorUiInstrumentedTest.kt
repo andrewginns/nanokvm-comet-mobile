@@ -34,6 +34,7 @@ import org.nanokvm.mobile.runtime.ConnectRequest
 import org.nanokvm.mobile.runtime.ConnectionFailure
 import org.nanokvm.mobile.runtime.ConnectionState
 import org.nanokvm.mobile.runtime.ConsoleBackend
+import org.nanokvm.mobile.runtime.NanoKvmApplianceControls
 import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.TrustPreflightOutcome
 import org.nanokvm.mobile.runtime.KeyboardLayout
@@ -93,8 +94,9 @@ class OperatorUiInstrumentedTest {
             .assertIsDisplayed()
             .performClick()
         composeRule.onNodeWithTag("operator-surface").assertIsDisplayed()
+        val appliance = if (composeRule.activity.packageName == "org.cometkvm.mobile") "Comet" else "NanoKVM"
         composeRule.onNodeWithText(
-            "High risk: NanoKVM opens an unrestricted root shell on the appliance. Commands and scripts can damage the device, expose credentials, or interrupt KVM access. Nothing is sandboxed, replayed, or restored after backgrounding.",
+            "High risk: $appliance opens an unrestricted root shell on the appliance. Commands and scripts can damage the device, expose credentials, or interrupt KVM access. Nothing is sandboxed, replayed, or restored after backgrounding.",
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("operator-surface").performScrollToKey(1L)
         composeRule.onNodeWithText("health-check.sh")
@@ -180,7 +182,7 @@ class OperatorUiInstrumentedTest {
     }
 }
 
-private class OperatorReadOnlyBackend : ConsoleBackend {
+private class OperatorReadOnlyBackend : ConsoleBackend, NanoKvmApplianceControls {
     private val mutableSession = MutableStateFlow(
         BackendSession(connection = ConnectionState.Connected, sessionGeneration = 7L),
     )
@@ -221,7 +223,7 @@ private class OperatorReadOnlyBackend : ConsoleBackend {
 
     override suspend fun connect(request: ConnectRequest): ConnectOutcome = ConnectOutcome.Connected
     override suspend fun disconnect() = Unit
-    override fun setForeground(isForeground: Boolean) = Unit
+    override fun setForeground(isForeground: Boolean, abandonConnection: Boolean) = Unit
     override fun moveAbsolute(x: Int, y: Int, buttons: Set<MouseButton>) = Unit
     override fun moveRelative(deltaX: Int, deltaY: Int, buttons: Set<MouseButton>) = Unit
     override fun mouseButton(button: MouseButton, pressed: Boolean) = Unit

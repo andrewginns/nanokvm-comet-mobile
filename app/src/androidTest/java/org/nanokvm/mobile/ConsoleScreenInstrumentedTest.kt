@@ -21,31 +21,51 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.HingeInfo
+import androidx.compose.material3.adaptive.Posture
+import androidx.compose.material3.adaptive.WindowAdaptiveInfo
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.WindowSize
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
@@ -55,8 +75,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pinch
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
@@ -72,6 +95,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -92,10 +116,17 @@ import org.nanokvm.mobile.runtime.ConnectRequest
 import org.nanokvm.mobile.runtime.ConnectionFailure
 import org.nanokvm.mobile.runtime.ConnectionState
 import org.nanokvm.mobile.runtime.ConsoleBackend
+import org.nanokvm.mobile.runtime.NanoKvmApplianceControls
 import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.ConsoleMessage
+import org.nanokvm.mobile.runtime.DesktopControls
+import org.nanokvm.mobile.runtime.DesktopRequest
 import org.nanokvm.mobile.runtime.withActionFeedback
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.MicrophoneControls
+import org.nanokvm.mobile.runtime.MicrophoneMeter
+import org.nanokvm.mobile.runtime.MicrophoneState
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.NanoKvmDeviceStatus
 import org.nanokvm.mobile.runtime.NanoKvmNetworkInterfaceStatus
@@ -112,8 +143,11 @@ import org.nanokvm.mobile.runtime.PicoClawSupport
 import org.nanokvm.mobile.runtime.PicoClawUiState
 import org.nanokvm.mobile.runtime.PowerAction
 import org.nanokvm.mobile.runtime.RemoteKey
+import org.nanokvm.mobile.runtime.RemotePasteProgress
 import org.nanokvm.mobile.runtime.RemoteTextEditContext
 import org.nanokvm.mobile.runtime.RemoteTextEditResult
+import org.nanokvm.mobile.runtime.VideoTransportDescriptor
+import org.nanokvm.video.NanoKvmVideoFailureReason
 import org.nanokvm.mobile.runtime.VideoSettings
 import org.nanokvm.mobile.runtime.VideoStreamDescriptor
 import org.nanokvm.mobile.runtime.VideoTransportPreference
@@ -162,6 +196,19 @@ class ConsoleScreenInstrumentedTest {
                 composeRule.activity.resources.configuration.orientation == originalOrientation
             }
         }
+    }
+
+    @Test
+    fun videoStartingAndActionFeedbackAreVisibleWithoutOpeningControls() {
+        renderConsole(
+            connectedSession = BackendSession(
+                connection = ConnectionState.Connected,
+                status = ConsoleMessage.ConnectingVideo(VideoTransportDescriptor.DirectH264),
+            ).withActionFeedback(ConsoleMessage.VideoSettingsNotApplied(ConnectionFailure.TimedOut)),
+        )
+
+        composeRule.onNodeWithTag("console-video-starting").assertIsDisplayed()
+        composeRule.onNodeWithTag("console-action-feedback").assertIsDisplayed()
     }
 
     @Test
@@ -472,6 +519,86 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithTag("view-navigation-pad").assertIsDisplayed()
     }
 
+    private fun renderCompactTyping(
+        height: Dp = 192.dp,
+        features: ConsoleFeatureBundle = backend.features,
+    ): MutableStateFlow<BackendSession> {
+        val flow = backend.session as MutableStateFlow<BackendSession>
+        composeRule.setContent {
+            val session by flow.collectAsState()
+            NanoKvmTheme {
+                // Model the space left after a landscape IME has consumed its insets.
+                Box(Modifier.requiredSize(360.dp, height).consumeWindowInsets(WindowInsets.safeDrawing)) {
+                    ConsoleScreen(
+                        profile = profile,
+                        session = session,
+                        input = backend,
+                        videoSurface = backend,
+                        features = features,
+                        onDisconnect = { backend.disconnectCalls++ },
+                        sessionDraftOwner = sessionDraftOwner,
+                        clipboardGateway = ClipboardGateway { ClipboardReadResult.Unavailable },
+                        onSharedPasteConsumed = {},
+                        onScrollSensitivityChange = {},
+                        onMjpegFrameDetectionEnabledChange = {},
+                        onPasswordChange = { _, _, password, _ -> password.fill('\u0000') },
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls > 0 }
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.activity.currentFocus?.onCheckIsTextEditor() == true
+        }
+        return flow
+    }
+
+    @Test
+    fun compactTypingKeepsImeAndVideoAttachedAndYieldsToRecovery() {
+        val flow = renderCompactTyping()
+        val editor = composeRule.runOnIdle { composeRule.activity.currentFocus!! }
+        val extra = composeRule.onNodeWithTag("console-extra-keys")
+        val preview = composeRule.onNodeWithTag("remote-preview")
+        val fullHeight = preview.fetchSemanticsNode().boundsInRoot.height
+        composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
+        assertRectsDoNotOverlap(
+            extra.fetchSemanticsNode().boundsInRoot,
+            composeRule.onNodeWithTag("console-quick-actions").fetchSemanticsNode().boundsInRoot,
+            "The compact keyboard controls must have separate hit targets",
+        )
+        extra.assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("console-quick-actions").assertDoesNotExist()
+        composeRule.onNodeWithText("Ctrl").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Hide extra keys").performClick()
+        assertEquals(fullHeight, preview.fetchSemanticsNode().boundsInRoot.height, 1f)
+        composeRule.runOnIdle {
+            assertSame(editor, composeRule.activity.currentFocus)
+            assertTrue(editor.onCreateInputConnection(EditorInfo())!!.commitText("c", 1))
+        }
+        composeRule.waitUntil(timeoutMillis = 2_000) { backend.committedText.isNotEmpty() }
+        composeRule.runOnIdle {
+            assertEquals(listOf(RemoteKey.Control to true, RemoteKey.Control to false), backend.keyEvents)
+            assertEquals(listOf("c" to KeyboardLayout.Us), backend.committedText)
+            assertEquals(1, backend.attachSurfaceCalls)
+            assertEquals(0, backend.detachSurfaceCalls)
+            flow.value = flow.value.copy(connection = ConnectionState.Reconnecting, status = null)
+        }
+        extra.assertDoesNotExist()
+        composeRule.onNodeWithTag("console-shortcut-keys").assertDoesNotExist()
+        composeRule.onNodeWithTag("keyboard-accessory").assertDoesNotExist()
+        composeRule.onNodeWithTag("remote-input-layer").assertDoesNotExist()
+        composeRule.onNodeWithTag("stop-reconnect-action").performScrollTo().assertIsDisplayed()
+        composeRule.runOnIdle {
+            flow.value = flow.value.copy(
+                connection = ConnectionState.Failed,
+                status = ConsoleMessage.ConnectionFailed(ConnectionFailure.Unreachable),
+            )
+        }
+        composeRule.onNodeWithTag("retry-connection-action").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("transient-disconnect-action").performScrollTo().assertIsDisplayed()
+    }
+
     @Test
     fun keyboardShortcutsPrecedeViewAndZoomActions() {
         renderConsole()
@@ -488,9 +615,15 @@ class ConsoleScreenInstrumentedTest {
         val accessoryLabels = labels(
             composeRule.onNodeWithTag("keyboard-accessory").fetchSemanticsNode(),
         )
+        composeRule.onNodeWithText("Ctrl").assertIsDisplayed()
+        composeRule.onNodeWithText("Alt").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("More keys").assertIsDisplayed()
+        for (key in listOf("Tab", "Backspace", "Enter")) {
+            composeRule.onNodeWithContentDescription(key).assertIsDisplayed()
+            assertFalse("Pinned keys should not be duplicated in the accessory", key in accessoryLabels)
+        }
         val shortcutIds = listOf(
-            R.string.console_key_escape, R.string.console_key_tab, R.string.console_key_enter,
-            R.string.console_key_backspace, R.string.console_key_delete, R.string.console_key_control,
+            R.string.console_key_escape, R.string.console_key_delete, R.string.console_key_control,
             R.string.console_key_alt, R.string.console_key_shift, R.string.console_key_super,
             R.string.console_key_arrow_left, R.string.console_key_arrow_up,
             R.string.console_key_arrow_down, R.string.console_key_arrow_right,
@@ -518,6 +651,34 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
+    fun hostClipboardGesturesAndControlsNeverReadPhoneText() {
+        val sent = mutableListOf<String>()
+        val desktop = DesktopControls { _, request, _ ->
+            sent.add((request as DesktopRequest.Keys).sequence.label)
+        }
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, desktop = desktop),
+            clipboardGateway = ClipboardGateway { error("Unexpected phone clipboard access") },
+        )
+        val button = composeRule.onNodeWithTag("console-clipboard-action")
+        button.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -height.toFloat()))
+            up()
+        }
+        button.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(1100)
+        button.performTouchInput { up() }
+        for (label in listOf("Host copy · Ctrl+C", "Host paste · Ctrl+V")) {
+            composeRule.onNodeWithTag("console-controls-action").performClick()
+            composeRule.onNodeWithText(label).performScrollTo().performClick()
+        }
+        composeRule.runOnIdle {
+            assertEquals(listOf("Ctrl+C", "Ctrl+V", "Ctrl+C", "Ctrl+V"), sent)
+        }
+    }
+
+    @Test
     fun phoneClipboardIsPreviewedBeforeTypingIntoTheBoundRemote() {
         val clipboard = ClipboardGateway {
             ClipboardReadResult.Available(
@@ -529,11 +690,85 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithContentDescription("Type phone clipboard").performClick()
         composeRule.onNodeWithText("Type phone clipboard?").assertIsDisplayed()
         composeRule.onNodeWithText("safe remote text").assertIsDisplayed()
+        composeRule.onNodeWithText("Tap Send to type into the focused remote field.").assertIsDisplayed()
+        composeRule.onNodeWithText("UTF-8 bytes", substring = true).assertDoesNotExist()
         composeRule.runOnIdle { assertTrue(backend.pastedText.isEmpty()) }
 
         composeRule.onNodeWithTag("clipboard-confirm").performClick()
 
         composeRule.runOnIdle { assertEquals(listOf("safe remote text"), backend.pastedText) }
+    }
+
+    @Test
+    fun clipboardUnsupportedMarkersStayEditableAndOnlyTheCorrectedTextIsTyped() {
+        val path = "C:/example/ramp.html"
+        val reference = "\uE200visualize\uE202{\"path\":\"$path\"}\uE201"
+        renderConsole(clipboardGateway = ClipboardGateway {
+            ClipboardReadResult.Available(ClipboardPayloadAnalyzer.analyzeDirectPlainText(reference))
+        })
+
+        composeRule.onNodeWithContentDescription("Type phone clipboard").performClick()
+        assertClipboardEditorText(reference)
+        composeRule.onNodeWithText("3 characters, starting with U+E200 at character 1", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+        composeRule.onNodeWithTag("clipboard-editor").performTextReplacement(path)
+        composeRule.onNodeWithText("Copy via remote browser").assertDoesNotExist()
+        composeRule.runOnIdle { assertTrue(backend.pastedText.isEmpty()) }
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(listOf(path), backend.pastedText) }
+    }
+
+    @Test
+    fun sharedUnicodeTextHasAReversibleBrowserPreviewAndNeedsSeparateConfirmation() {
+        val text = "\uE200visualize\uE202{\"path\":\"C:/ramp.html\"}\uE201"
+        renderConsole(pendingSharedPaste = ClipboardPayloadAnalyzer.analyzeDirectPlainText(text))
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+        composeRule.onNodeWithText("Copy via remote browser").performScrollTo().performClick()
+        composeRule.onNodeWithText("Type browser address?").assertIsDisplayed()
+        composeRule.onNodeWithText("Back to text").performScrollTo().performClick()
+        assertClipboardEditorText(text)
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+
+        // An oversized edit must block both ways of sending the previously valid draft.
+        composeRule.onNodeWithTag("clipboard-editor").performTextReplacement("a".repeat(65_537))
+        composeRule.onNodeWithText("Copy via remote browser").assertDoesNotExist()
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+
+        val edited = "$text\n⅓"
+        composeRule.onNodeWithTag("clipboard-editor").performTextReplacement(edited)
+        composeRule.onNodeWithText("Copy via remote browser").performScrollTo().performClick()
+        composeRule.onNodeWithText("The address contains your text", substring = true)
+            .performScrollTo().assertIsDisplayed()
+        val address = composeRule.onNodeWithTag("clipboard-browser-address").fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText].text
+        assertTrue(address.startsWith("data:text/plain;charset=utf-8;base64,"))
+        assertEquals(edited, java.util.Base64.getDecoder().decode(address.substringAfter(',')).decodeToString())
+        composeRule.runOnIdle {
+            assertTrue(backend.pastedText.isEmpty())
+            assertTrue(backend.committedText.isEmpty())
+        }
+        composeRule.onNodeWithText("Send address").performClick()
+        composeRule.runOnIdle { assertEquals(listOf(address), backend.pastedText) }
+    }
+
+    @Test
+    fun sensitiveClipboardHidesUnsupportedCodesAndNeverOffersABrowserAddress() {
+        renderConsole(clipboardGateway = ClipboardGateway {
+            ClipboardReadResult.Available(
+                ClipboardPayloadAnalyzer.analyzeDirectPlainText("secret\uE200", isSensitive = true),
+            )
+        })
+        composeRule.onNodeWithContentDescription("Type phone clipboard").performClick()
+        composeRule.onNodeWithText("U+E200", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Copy via remote browser").assertDoesNotExist()
+        composeRule.onNodeWithTag("clipboard-confirm").assertIsNotEnabled()
+        composeRule.onNodeWithText("Reveal text").performScrollTo().performClick()
+        composeRule.onNodeWithText("U+E200 at character 7", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Copy via remote browser").assertDoesNotExist()
+        composeRule.onNodeWithText("Hide text").performScrollTo().performClick()
+        composeRule.onNodeWithText("U+E200", substring = true).assertDoesNotExist()
+        composeRule.runOnIdle { assertTrue(backend.pastedText.isEmpty()) }
     }
 
     @Test
@@ -1028,6 +1263,885 @@ class ConsoleScreenInstrumentedTest {
         )
     }
 
+    private inner class TestMicrophone : MicrophoneControls {
+        override val state = MutableStateFlow<MicrophoneState>(MicrophoneState.Off)
+        var starts = 0
+        var requested: MinimalModeShortcuts? = null
+        val exits = mutableListOf<Boolean>()
+        override fun start(destination: ApprovedCoreDestination, minimal: MinimalModeShortcuts?) {
+            assertEquals(ApprovedCoreDestination(profile.id, profile.authority, 7L), destination)
+            starts++
+            requested = minimal
+            state.value = MicrophoneState.Checking
+        }
+        override fun enterMinimal(destination: ApprovedCoreDestination, shortcuts: MinimalModeShortcuts) {
+            requested = shortcuts
+            (state.value as? MicrophoneState.Live)?.let { goLive(it.meter) }
+        }
+        fun goLive(meter: MicrophoneMeter = MicrophoneMeter()) {
+            state.value = MicrophoneState.Live(meter, minimal = requested != null)
+        }
+        override fun exitMinimal(live: MicrophoneState.Live, stopSharing: Boolean) {
+            assertSame(state.value, live)
+            assertTrue(live.minimal)
+            requested = null
+            exits += stopSharing
+            if (stopSharing) stop() else goLive(live.meter)
+        }
+        override fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean) = Unit
+        override fun stop() {
+            requested = null
+            state.value = MicrophoneState.Off
+        }
+    }
+
+    private val holdDuration get() = android.view.ViewConfiguration.getLongPressTimeout() + 200L
+
+    private fun assertScreenKeptOn(expected: Boolean) {
+        fun keepsAwake(view: View): Boolean = view.keepScreenOn ||
+            (view is ViewGroup && (0 until view.childCount).any { keepsAwake(view.getChildAt(it)) })
+        composeRule.runOnIdle { assertEquals(expected, keepsAwake(composeRule.activity.window.decorView)) }
+    }
+
+    private fun assertWaveformFollowsAudio(meter: MicrophoneMeter) {
+        val signal = composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true)
+        // The bright trace leaves the centre line only when PCM data arrives.
+        fun hasSignal(): Boolean {
+            val pixels = signal.captureToImage().asAndroidBitmap()
+            val y = pixels.height / 4
+            return (0 until pixels.width).any { x ->
+                val color = pixels.getPixel(x, y)
+                Color.blue(color) > 110 && Color.blue(color) - Color.red(color) > 22
+            }
+        }
+        assertFalse("No signal before a capture block arrives", hasSignal())
+        repeat(12) {
+            meter.acceptPcm16(java.nio.ByteBuffer.wrap(byteArrayOf(0, 64, 0, -64)), 4)
+            composeRule.mainClock.advanceTimeBy(32)
+        }
+        assertTrue("Incoming audio should change the waveform", hasSignal())
+        composeRule.mainClock.advanceTimeBy(1800)
+        assertFalse("Silence should clear the waveform", hasSignal())
+    }
+
+    private fun assertMinimalConsole() {
+        listOf("console-shortcuts", "console-quick-actions", "console-shortcut-keys", "view-navigation-panel",
+            "view-navigation-controls", "keyboard-accessory", "console-control-sheet").forEach {
+            composeRule.onNodeWithTag(it).assertDoesNotExist()
+        }
+        val preview = composeRule.onNodeWithTag("remote-preview").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(composeRule.onRoot().fetchSemanticsNode().boundsInRoot, preview)
+        assertEquals(preview, composeRule.onNodeWithTag("remote-input-layer").fetchSemanticsNode().boundsInRoot)
+        val stop = composeRule.onNodeWithTag("microphone-stop").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+            .assertContentDescriptionEquals("Stop microphone").fetchSemanticsNode().boundsInRoot
+        val wave = composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true)
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(stop.contains(wave.center) && stop.width < preview.width / 2)
+        assertScreenKeptOn(true)
+    }
+
+    private fun startMinimalConsole(): TestMicrophone {
+        val mic = TestMicrophone()
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            skipMicrophoneConfirmation = mutableStateOf(true),
+        )
+        composeRule.onNodeWithTag("microphone-quick-action").performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.runOnIdle {
+            assertEquals(1, mic.starts)
+            assertEquals(MinimalModeShortcuts.Default, mic.requested)
+            mic.goLive()
+        }
+        assertMinimalConsole()
+        return mic
+    }
+
+    @Test
+    fun minimalMicrophoneRespectsConsentWaitsForLiveAndRestoresControlsWithoutStopping() {
+        val mic = TestMicrophone()
+        renderConsole(features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic))
+        val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val pad = composeRule.onNodeWithTag("view-navigation-panel")
+        assertScreenKeptOn(false)
+        shortcut.performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.onNodeWithTag("microphone-confirm").assertIsDisplayed()
+        assertEquals(0, mic.starts)
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertScreenKeptOn(false)
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithTag("console-microphone-action").performScrollTo()
+            .performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        assertEquals(1, mic.starts)
+        pad.assertIsDisplayed()
+        stop.assertContentDescriptionEquals("Cancel microphone setup")
+        composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).assertDoesNotExist()
+        assertScreenKeptOn(true)
+        val live = MicrophoneMeter()
+        assertEquals(MinimalModeShortcuts.Default, mic.requested)
+        composeRule.runOnIdle { mic.goLive(live) }
+        assertMinimalConsole()
+        assertWaveformFollowsAudio(live)
+        assertEquals(true, backend.relativePointer)
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        pad.assertIsDisplayed()
+        assertSame(live, (mic.state.value as MicrophoneState.Live).meter)
+        assertEquals(false, backend.relativePointer)
+        assertEquals(listOf(false), mic.exits)
+        assertScreenKeptOn(true)
+
+        // Holding the live shortcut reuses this stream. A normal tap on the small waveform ends it.
+        stop.performTouchInput { longClick(durationMillis = holdDuration) }
+        assertMinimalConsole()
+        assertSame(live, (mic.state.value as MicrophoneState.Live).meter)
+        assertEquals(1, mic.starts)
+        composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).performTouchInput { click() }
+        shortcut.assertIsDisplayed()
+        pad.assertIsDisplayed()
+        assertScreenKeptOn(false)
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(listOf(false, true), mic.exits)
+        assertEquals(0, backend.remoteInputCallCount)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    // Read the actual video transform independently of the gesture mapping.
+    private fun videoRectInInputLayer(): Rect {
+        val size = composeRule.onNodeWithTag("remote-input-layer").fetchSemanticsNode().size
+        val matrix = captureTextureTransform()
+        val left = matrix[Matrix.MTRANS_X]
+        val top = matrix[Matrix.MTRANS_Y]
+        return Rect(
+            left, top,
+            left + size.width * matrix[Matrix.MSCALE_X],
+            top + size.height * matrix[Matrix.MSCALE_Y],
+        )
+    }
+
+    private fun assertClickTarget(index: Int, target: Offset, frame: Rect) {
+        val (x, y) = backend.absoluteMoves[index]
+        val session = backend.session.value
+        val screenX = frame.left + x / 32767f * (session.remoteWidth - 1) * frame.width / session.remoteWidth
+        val screenY = frame.top + y / 32767f * (session.remoteHeight - 1) * frame.height / session.remoteHeight
+        assertEquals("Click $index X", target.x, screenX, 1f)
+        assertEquals("Click $index Y", target.y, screenY, 1f)
+    }
+
+    @Test
+    fun minimalMicrophoneHoldsClickUnderOneFingerOrBetweenTwoFingers() {
+        val mic = startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        layer.performTouchInput {
+            click()
+            doubleClick()
+            down(0, center)
+            down(1, Offset(centerX + 100f, centerY))
+            up(1)
+            advanceEventTime(holdDuration)
+            up(0)
+            down(center)
+            cancel()
+            down(0, center)
+            down(1, Offset(centerX + 100f, centerY))
+            down(2, Offset(centerX - 100f, centerY))
+            advanceEventTime(holdDuration)
+            up(2)
+            up(1)
+            up(0)
+        }
+        assertEquals(0, backend.remoteInputCallCount)
+        val frame = videoRectInInputLayer()
+        val left = frame.center - Offset(frame.width * 0.24f, frame.height * 0.17f)
+        val right = frame.center + Offset(frame.width * 0.21f, frame.height * 0.13f)
+        layer.performTouchInput {
+            longClick(left, durationMillis = holdDuration * 2)
+            down(0, right - Offset(50f, 0f))
+            advanceEventTime(100)
+            down(1, right + Offset(50f, 0f))
+            moveTo(1, right + Offset(51f, 0f))
+            advanceEventTime(holdDuration * 2)
+            up(0)
+            up(1)
+        }
+        assertEquals(
+            listOf(MouseButton.Left to true, MouseButton.Left to false,
+                MouseButton.Right to true, MouseButton.Right to false),
+            backend.mouseButtonEvents,
+        )
+        assertEquals(2, backend.absoluteMoveCalls)
+        assertClickTarget(0, left, frame)
+        assertClickTarget(1, right, frame)
+        assertEquals(6, backend.remoteInputCallCount)
+
+        // Start in the portrait letterbox, outside the frame. A pause after moving is not a hold.
+        layer.performTouchInput {
+            down(Offset(width * 0.2f, height * 0.1f))
+            moveTo(Offset(width * 0.8f, height * 0.2f))
+            advanceEventTime(holdDuration)
+            up()
+        }
+        assertTrue(backend.relativeMoveCalls > 0)
+        val moves = backend.relativeMoveCalls
+        composeRule.onNodeWithTag("microphone-stop").performTouchInput { swipe(center, center - Offset(0f, 160f)) }
+        assertTrue(backend.relativeMoveCalls > moves)
+        assertTrue(mic.state.value is MicrophoneState.Live)
+        assertEquals(6 + backend.relativeMoveCalls, backend.remoteInputCallCount)
+        val beforeStop = backend.remoteInputCallCount
+        composeRule.onNodeWithTag("microphone-stop").performMouseInput { click() }
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(beforeStop, backend.remoteInputCallCount)
+    }
+
+    @Test
+    fun minimalTouchDoesNotCancelQueuedShortcutsWhenChangingPointerModes() {
+        val mic = startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        layer.performTouchInput {
+            swipe(center, center + Offset(120f, 0f))
+            longClick(center, holdDuration)
+        }
+        assertTrue(backend.relativeMoveCalls > 0)
+        assertEquals(1, backend.absoluteMoveCalls)
+        val releases = backend.releaseAllCalls
+        composeRule.onNodeWithTag("microphone-stop").performTouchInput { click() }
+        composeRule.onNodeWithTag("microphone-quick-action").assertIsDisplayed()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        // A global release between the two Esc taps cancels the second tap.
+        assertEquals(releases, backend.releaseAllCalls)
+
+        layer.performTouchInput { click(center) }
+        composeRule.onNodeWithTag("microphone-quick-action").performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.runOnIdle { mic.goLive() }
+        assertMinimalConsole()
+        assertEquals(releases, backend.releaseAllCalls)
+    }
+
+    @Test
+    fun leavingMinimalModeStillReleasesAHeldExternalMouseButton() {
+        val mic = startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        layer.performMouseInput {
+            moveTo(center)
+            press()
+        }
+        assertEquals(listOf(MouseButton.Left to true), backend.mouseButtonEvents)
+        val releases = backend.releaseAllCalls
+        composeRule.runOnIdle { mic.exitMinimal(mic.state.value as MicrophoneState.Live, stopSharing = true) }
+        composeRule.onNodeWithTag("microphone-quick-action").assertIsDisplayed()
+        assertEquals(releases + 1, backend.releaseAllCalls)
+        layer.performMouseInput { release() }
+    }
+
+    @Test
+    fun minimalMicrophoneHoldsInMarginsAndOnTheStopButtonNeverClickThrough() {
+        val mic = startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        val frame = videoRectInInputLayer()
+        layer.performTouchInput {
+            if (frame.top > 1f) longClick(Offset(centerX, frame.top / 2f), holdDuration)
+            if (frame.left > 1f) longClick(Offset(frame.left / 2f, centerY), holdDuration)
+            // Enlarge the picture so a click through Stop would be inside the video.
+            pinch(
+                start0 = center - Offset(50f, 0f), start1 = center + Offset(50f, 0f),
+                end0 = center - Offset(width * 0.4f, 0f), end1 = center + Offset(width * 0.4f, 0f),
+                durationMillis = 600,
+            )
+        }
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val stopCenter = stop.fetchSemanticsNode().boundsInRoot.center - layer.fetchSemanticsNode().boundsInRoot.topLeft
+        assertTrue(videoRectInInputLayer().contains(stopCenter))
+        stop.performTouchInput { longClick(durationMillis = holdDuration) }
+        assertTrue(mic.state.value is MicrophoneState.Live)
+        assertEquals(0, backend.remoteInputCallCount)
+        stop.performTouchInput { click() }
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(0, backend.remoteInputCallCount)
+    }
+
+    @Test
+    fun minimalMicrophonePinchAndPanAreLocalEvenWhenOneFingerLingers() {
+        startMinimalConsole()
+        val layer = composeRule.onNodeWithTag("remote-input-layer")
+        val before = captureTextureTransform()
+        layer.performTouchInput {
+            pinch(
+                start0 = Offset(centerX - 80f, centerY), start1 = Offset(centerX + 80f, centerY),
+                end0 = Offset(centerX - 160f, centerY), end1 = Offset(centerX + 160f, centerY),
+                durationMillis = 700,
+            )
+        }
+        val zoomed = captureTextureTransform()
+        assertEquals(2 * before[Matrix.MSCALE_X], zoomed[Matrix.MSCALE_X], 0.02f)
+        layer.performTouchInput {
+            down(0, Offset(centerX - 100f, centerY))
+            down(1, Offset(centerX + 100f, centerY))
+            updatePointerTo(0, Offset(centerX - 20f, centerY))
+            updatePointerTo(1, Offset(centerX + 180f, centerY))
+            move()
+            advanceEventTime(holdDuration)
+            up(1)
+            moveTo(0, Offset(centerX + 80f, centerY))
+            advanceEventTime(holdDuration)
+            up(0)
+        }
+        val panned = captureTextureTransform()
+        assertEquals(zoomed[Matrix.MSCALE_X], panned[Matrix.MSCALE_X], 0.02f)
+        assertEquals(zoomed[Matrix.MTRANS_X] + 80f, panned[Matrix.MTRANS_X], 1f)
+        assertEquals(0, backend.remoteInputCallCount)
+        assertEquals(1, backend.attachSurfaceCalls)
+
+        val frame = videoRectInInputLayer()
+        val target = frame.center - Offset(145f, 65f)
+        layer.performTouchInput { longClick(target, holdDuration) }
+        assertEquals(1, backend.absoluteMoveCalls)
+        assertClickTarget(0, target, frame)
+        assertEquals(listOf(MouseButton.Left to true, MouseButton.Left to false), backend.mouseButtonEvents)
+    }
+
+    @Test
+    fun minimalMicrophoneSurvivesActivityRotationAndEscapeKeepsTheStreamLive() {
+        val mic = startMinimalConsole()
+        val live = (mic.state.value as MicrophoneState.Live).meter
+        val original = composeRule.activity
+        val orientation = original.resources.configuration.orientation
+        requestedOrientationToRestore = original.requestedOrientation
+        configurationOrientationToRestore = orientation
+        composeRule.runOnIdle {
+            original.requestedOrientation = if (orientation == Configuration.ORIENTATION_PORTRAIT) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.activity !== original && composeRule.activity.resources.configuration.orientation != orientation
+        }
+        // ComponentActivity has no onCreate content of its own. Reattach the same session.
+        renderConsole(
+            activity = composeRule.activity,
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+        )
+        assertMinimalConsole()
+        composeRule.onNodeWithTag("remote-input-layer").performTouchInput {
+            click()
+            swipe(center, center + Offset(120f, 0f))
+        }
+        assertTrue(backend.relativeMoveCalls > 0)
+        assertEquals(backend.relativeMoveCalls, backend.remoteInputCallCount)
+        val frame = videoRectInInputLayer()
+        val target = frame.center + Offset(frame.width * 0.25f, -frame.height * 0.18f)
+        composeRule.onNodeWithTag("remote-input-layer").performTouchInput { longClick(target, holdDuration) }
+        assertEquals(1, backend.absoluteMoveCalls)
+        assertClickTarget(0, target, frame)
+        composeRule.runOnIdle {
+            val activity = composeRule.activity
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+            assertTrue(activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE)))
+        }
+        composeRule.onNodeWithTag("view-navigation-panel").assertIsDisplayed()
+        assertTrue(backend.keyEvents.isEmpty())
+        assertSame(live, (mic.state.value as MicrophoneState.Live).meter)
+        assertEquals(listOf(false), mic.exits)
+        assertEquals(1, mic.starts)
+        assertScreenKeptOn(true)
+        composeRule.onNodeWithTag("microphone-stop").performClick()
+        assertScreenKeptOn(false)
+    }
+
+    @Test
+    fun microphoneFailureAndCancellationRestoreTimeoutAndClearMinimalRequest() {
+        val mic = startMinimalConsole()
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Failure.Connection }
+        composeRule.onNodeWithText("Microphone off").assertIsDisplayed()
+        assertScreenKeptOn(false)
+        composeRule.onNodeWithText("OK").performClick()
+        val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        shortcut.performTouchInput { longClick(durationMillis = holdDuration) }
+        stop.assertContentDescriptionEquals("Cancel microphone setup").performClick()
+        assertScreenKeptOn(false)
+        shortcut.performTouchInput { click() }
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
+        composeRule.onNodeWithTag("view-navigation-panel").assertIsDisplayed()
+        assertScreenKeptOn(true)
+        stop.performTouchInput { click() }
+        assertScreenKeptOn(false)
+        assertEquals(3, mic.starts)
+    }
+
+    @Test
+    fun minimalMicrophoneClosesTheKeyboardAndPreservesTheHiddenPad() {
+        val mic = TestMicrophone()
+        val live = MicrophoneMeter()
+        mic.goLive(live)
+        renderConsole(features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic))
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithContentDescription("Hide view pad").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.activity.currentFocus?.onCheckIsTextEditor() == true
+        }
+        composeRule.onNodeWithTag("microphone-stop").performTouchInput { longClick(durationMillis = holdDuration) }
+        assertMinimalConsole()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            val decor = composeRule.activity.window.decorView
+            composeRule.activity.currentFocus?.onCheckIsTextEditor() != true &&
+                ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        }
+        composeRule.runOnIdle { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
+        composeRule.onNodeWithContentDescription("Show keyboard").assertIsDisplayed()
+        composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true).assertIsDisplayed()
+        assertSame(live, (mic.state.value as MicrophoneState.Live).meter)
+        assertEquals(0, mic.starts)
+        assertTrue(backend.keyEvents.isEmpty())
+        assertScreenKeptOn(true)
+    }
+
+    @Test
+    fun minimalModeEditorKeepsAnUnsavedShortcutAcrossRotation() {
+        val mic = TestMicrophone()
+        val shortcuts = mutableStateOf(MinimalModeShortcuts.Default)
+        val features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic)
+        renderConsole(features = features, shortcuts = shortcuts)
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithTag("microphone-shortcuts").performScrollTo().performClick()
+        composeRule.onNodeWithTag("microphone-shortcuts-entry").performTextReplacement("Ctrl+K, Ctrl+S")
+        val original = composeRule.activity
+        val orientation = original.resources.configuration.orientation
+        requestedOrientationToRestore = original.requestedOrientation
+        configurationOrientationToRestore = orientation
+        composeRule.runOnIdle {
+            original.requestedOrientation = if (orientation == Configuration.ORIENTATION_PORTRAIT) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            composeRule.activity !== original && composeRule.activity.resources.configuration.orientation != orientation
+        }
+        renderConsole(activity = composeRule.activity, features = features, shortcuts = shortcuts)
+        composeRule.onNodeWithTag("microphone-shortcuts-entry").assertTextContains("Ctrl+K, Ctrl+S")
+        assertEquals(MinimalModeShortcuts.Default, shortcuts.value)
+        composeRule.onNodeWithTag("microphone-shortcuts-save").performClick()
+        assertEquals("Ctrl+K, Ctrl+S", shortcuts.value.enter.label)
+        assertTrue(backend.keyEvents.isEmpty())
+        assertEquals(0, mic.starts)
+    }
+
+    @Test
+    fun minimalModeEditorValidatesSavesAndRestoresWithoutSendingKeys() {
+        val mic = TestMicrophone()
+        val shortcuts = mutableStateOf(MinimalModeShortcuts.Default)
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            shortcuts = shortcuts,
+        )
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        val edit = composeRule.onNodeWithTag("microphone-shortcuts")
+        val entry = composeRule.onNodeWithTag("microphone-shortcuts-entry")
+        val exit = composeRule.onNodeWithTag("microphone-shortcuts-exit")
+        val save = composeRule.onNodeWithTag("microphone-shortcuts-save")
+        edit.performScrollTo().performClick()
+        entry.assertTextContains("Ctrl+Shift+Space").performTextReplacement("Ctrl+")
+        save.assertIsNotEnabled()
+        entry.performTextReplacement("Alt+F9, Ctrl+K")
+        exit.assertTextContains("Esc, Esc")
+        composeRule.onNodeWithContentDescription("Clear exit shortcut").performScrollTo().performClick()
+        save.assertIsEnabled().performClick()
+        assertEquals("Alt+F9, Ctrl+K", shortcuts.value.enter.label)
+        assertEquals("", shortcuts.value.exit.label)
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        edit.performScrollTo().performClick()
+        composeRule.onNodeWithText("Restore defaults").performScrollTo().performClick()
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertEquals("Alt+F9, Ctrl+K", shortcuts.value.enter.label)
+        composeRule.onNodeWithTag("microphone-quick-action").performTouchInput { longClick(durationMillis = holdDuration) }
+        composeRule.onNodeWithText("On entry · Alt+F9, Ctrl+K", substring = true).assertExists()
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        assertEquals(shortcuts.value, mic.requested)
+        composeRule.onNodeWithTag("microphone-stop").performClick()
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        edit.performScrollTo().performClick()
+        composeRule.onNodeWithText("Restore defaults").performScrollTo().performClick()
+        save.performClick()
+        assertEquals(MinimalModeShortcuts.Default, shortcuts.value)
+        assertTrue(backend.keyEvents.isEmpty())
+        assertTrue(mic.exits.isEmpty())
+    }
+
+    @Test
+    fun rememberedMicrophonePromptRequiresExplicitStartAndCanBeRestored() {
+        val mic = TestMicrophone()
+        val skip = mutableStateOf(false)
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            skipMicrophoneConfirmation = skip,
+        )
+        val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
+        val checkbox = composeRule.onNodeWithTag("microphone-skip-confirmation")
+        val confirm = composeRule.onNodeWithTag("microphone-confirm")
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val controls = composeRule.onNodeWithTag("console-controls-action")
+        shortcut.performClick()
+        checkbox.assertIsOff().performClick()
+        checkbox.assertIsOn()
+        composeRule.onNodeWithText("Cancel").performClick()
+        assertFalse(skip.value)
+        assertEquals(0, mic.starts)
+        shortcut.performClick()
+        checkbox.assertIsOff().performClick()
+        confirm.performClick()
+        assertTrue(skip.value)
+        stop.performClick()
+        assertEquals(1, mic.starts)
+        shortcut.performClick()
+        confirm.assertDoesNotExist()
+        stop.assertIsDisplayed().performClick()
+        assertEquals(2, mic.starts)
+        controls.performClick()
+        composeRule.onNodeWithTag("console-microphone-action").performScrollTo().performClick()
+        confirm.assertDoesNotExist()
+        stop.performClick()
+        assertEquals(3, mic.starts)
+        controls.performClick()
+        composeRule.onNodeWithText("Confirm before sharing microphone").performScrollTo().assertIsOff().performClick()
+        composeRule.onNodeWithContentDescription("Close controls").performScrollTo().performClick()
+        shortcut.performClick()
+        checkbox.assertIsOff()
+        assertEquals(3, mic.starts)
+    }
+
+    @Test
+    fun holdingShortcutsWorksWithThePhoneKeyboardClosed() {
+        renderConsole(virtualWindow = DpSize(320.dp, 640.dp))
+        val duration = android.view.ViewConfiguration.getLongPressTimeout() + 320L
+        composeRule.onNodeWithTag("console-key-enter").performTouchInput { longClick(durationMillis = duration) }
+        assertEquals(
+            listOf(
+                RemoteKey.Shift to true, RemoteKey.Enter to true,
+                RemoteKey.Enter to false, RemoteKey.Shift to false,
+            ),
+            backend.keyEvents,
+        )
+        composeRule.onNodeWithTag("console-key-backspace").performTouchInput { longClick(durationMillis = duration) }
+        val repeats = backend.keyEvents.drop(4).chunked(2)
+        assertTrue(repeats.size >= 3)
+        repeats.forEach { assertEquals(listOf(RemoteKey.Backspace to true, RemoteKey.Backspace to false), it) }
+        composeRule.onNodeWithTag("keyboard-accessory").assertDoesNotExist()
+    }
+
+    @Test
+    fun permanentShortcutsSendOneKeyPairEachWithoutAMicrophoneOrKeyboard() {
+        renderConsole(virtualWindow = DpSize(320.dp, 640.dp))
+        val keys = listOf(RemoteKey.Tab, RemoteKey.Backspace, RemoteKey.Enter)
+        val panel = composeRule.onNodeWithTag("view-navigation-panel").fetchSemanticsNode().boundsInRoot
+        val tools = composeRule.onNodeWithTag("console-quick-actions").fetchSemanticsNode().boundsInRoot
+        val targets = keys.map { key ->
+            val button = composeRule.onNodeWithContentDescription(key.name)
+                .assertIsDisplayed().assertIsEnabled().assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
+            val bounds = button.fetchSemanticsNode().boundsInRoot
+            assertRectsDoNotOverlap(bounds, panel, "The shortcut must not intercept a pan")
+            assertRectsDoNotOverlap(bounds, tools, "The shortcut must not overlap a utility")
+            button.performTouchInput { click() }
+            bounds
+        }
+        targets.zipWithNext().forEach { (left, right) ->
+            assertRectsDoNotOverlap(left, right, "Adjacent remote keys must have separate hit targets")
+            assertEquals(left.top, right.top, 1f)
+        }
+        assertEquals(keys.flatMap { listOf(it to true, it to false) }, backend.keyEvents)
+        composeRule.onNodeWithTag("keyboard-accessory").assertDoesNotExist()
+        composeRule.onNodeWithTag("microphone-quick-action").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Show view controls").performClick()
+        composeRule.onNodeWithTag("console-key-tab").assertIsDisplayed().performTouchInput { click() }
+        assertEquals(listOf(RemoteKey.Tab to true, RemoteKey.Tab to false), backend.keyEvents.takeLast(2))
+        assertEquals(8, backend.keyEvents.size)
+        assertEquals(0, backend.remoteInputCallCount)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    @Test
+    fun wideShortcutsLeaveThePreviewCentreClearAndHoldTheirPositionWhileSharing() {
+        val mic = TestMicrophone()
+        renderConsole(
+            virtualWindow = DpSize(800.dp, 360.dp),
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+        )
+        val preview = composeRule.onNodeWithTag("remote-preview").fetchSemanticsNode().boundsInRoot
+        val keys = composeRule.onNodeWithTag("console-shortcut-keys")
+        val tools = composeRule.onNodeWithTag("console-quick-actions")
+        val keyBounds = keys.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val toolBounds = tools.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(keyBounds.right < preview.left + preview.width * 0.35f)
+        assertTrue(toolBounds.left > preview.left + preview.width * 0.65f)
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
+        assertEquals(keyBounds, keys.fetchSemanticsNode().boundsInRoot)
+        assertEquals(toolBounds, tools.fetchSemanticsNode().boundsInRoot)
+        composeRule.onNodeWithTag("microphone-stop").assertIsDisplayed().performClick()
+        assertEquals(keyBounds, keys.fetchSemanticsNode().boundsInRoot)
+        assertTrue(backend.keyEvents.isEmpty())
+    }
+
+    @Test
+    fun narrowCometKeepsThreeKeysAndMicOnOneRowWithClipboardInControls() {
+        val mic = TestMicrophone()
+        renderConsole(
+            virtualWindow = DpSize(320.dp, 640.dp),
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+        )
+        val buttons = listOf("console-key-tab", "console-key-backspace", "console-key-enter",
+            "microphone-quick-action", "console-keyboard-action", "console-controls-action")
+        val rects = buttons.map {
+            composeRule.onNodeWithTag(it).assertIsDisplayed().assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp).fetchSemanticsNode().boundsInRoot
+        }
+        rects.zipWithNext().forEach { (a, b) ->
+            assertEquals(a.top, b.top, 1f)
+            assertRectsDoNotOverlap(a, b, "Each action needs its own full touch target")
+        }
+        composeRule.onNodeWithTag("console-key-tab").performTouchInput { click() }
+        assertEquals(listOf(RemoteKey.Tab to true, RemoteKey.Tab to false), backend.keyEvents)
+        assertEquals(0, mic.starts)
+        composeRule.onNodeWithContentDescription("Show view controls").performClick()
+        val expanded = composeRule.onNodeWithTag("view-navigation-controls").fetchSemanticsNode().boundsInRoot
+        val panel = composeRule.onNodeWithTag("view-navigation-panel").fetchSemanticsNode().boundsInRoot
+        assertTrue("Two rows of controls fit above the pad", expanded.height <= rects.first().height * 2.25f)
+        assertRectsDoNotOverlap(panel, expanded, "The waveform must stay interactive")
+        buttons.take(4).forEach { composeRule.onNodeWithTag(it).assertIsDisplayed().assertWidthIsAtLeast(48.dp) }
+        composeRule.onNodeWithContentDescription("Hide view controls").performClick()
+        composeRule.onNodeWithTag("console-controls-action").performTouchInput { click() }
+        composeRule.onNodeWithText(composeRule.activity.getString(R.string.console_type_phone_clipboard))
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun shortcutsStayOffDuringClipboardTransfers() {
+        val mic = TestMicrophone()
+        mic.state.value = MicrophoneState.Live(MicrophoneMeter())
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            connectedSession = backend.session.value.copy(
+                pasteProgress = RemotePasteProgress(operationToken = 1, sentKeystrokes = 2, totalKeystrokes = 8),
+            ),
+        )
+        composeRule.onNodeWithTag("console-key-tab").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithTag("console-key-enter").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithTag("console-key-backspace").assertIsNotEnabled().performTouchInput { click() }
+        composeRule.onNodeWithTag("microphone-stop").assertIsEnabled().performClick()
+        assertTrue(backend.keyEvents.isEmpty())
+        assertEquals(MicrophoneState.Off, mic.state.value)
+    }
+
+    @Test
+    fun compactTypingKeepsMicrophoneKeysClearOfTheKeyboardControls() {
+        val mic = TestMicrophone()
+        renderCompactTyping(
+            height = 138.dp,
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+        )
+        val editor = composeRule.runOnIdle { composeRule.activity.currentFocus }
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val backspace = composeRule.onNodeWithTag("console-key-backspace")
+        val enter = composeRule.onNodeWithTag("console-key-enter")
+        val shortcuts = composeRule.onNodeWithTag("console-quick-actions")
+        val extra = composeRule.onNodeWithTag("console-extra-keys")
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
+        val tab = composeRule.onNodeWithTag("console-key-tab")
+        for (button in listOf(stop, tab, backspace, enter)) {
+            val bounds = button.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            for (other in listOf(shortcuts, extra)) {
+                assertRectsDoNotOverlap(bounds, other.assertIsDisplayed().fetchSemanticsNode().boundsInRoot,
+                    "The mic controls must not cover the compact keyboard shortcuts")
+            }
+        }
+        composeRule.onNodeWithTag("console-controls-action").assertIsDisplayed()
+        extra.assertContentDescriptionEquals("Extra keys")
+        extra.performClick()
+        val accessory = composeRule.onNodeWithTag("keyboard-accessory").assertIsDisplayed()
+        assertRectsDoNotOverlap(backspace.fetchSemanticsNode().boundsInRoot,
+            accessory.fetchSemanticsNode().boundsInRoot, "The shared row must leave room for extra keys")
+        tab.performTouchInput { click() }
+        backspace.performClick()
+        enter.performClick()
+        assertEquals(
+            listOf(
+                RemoteKey.Tab to true, RemoteKey.Tab to false,
+                RemoteKey.Backspace to true, RemoteKey.Backspace to false,
+                RemoteKey.Enter to true, RemoteKey.Enter to false,
+            ),
+            backend.keyEvents,
+        )
+        stop.performClick()
+        tab.assertIsDisplayed()
+        backspace.assertIsDisplayed()
+        enter.assertIsDisplayed()
+        composeRule.runOnIdle { assertSame(editor, composeRule.activity.currentFocus) }
+    }
+
+    @Test
+    fun tabUsesOneShotControlAndClearsItForTheNextShortcut() {
+        renderConsole()
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.activity.currentFocus?.onCheckIsTextEditor() == true }
+        composeRule.onNodeWithText("Ctrl").performClick()
+        composeRule.onNodeWithTag("console-key-tab").performTouchInput { click() }
+        composeRule.onNodeWithTag("console-key-enter").performTouchInput { click() }
+        assertEquals(
+            listOf(
+                RemoteKey.Control to true, RemoteKey.Tab to true, RemoteKey.Tab to false,
+                RemoteKey.Control to false, RemoteKey.Enter to true, RemoteKey.Enter to false,
+            ),
+            backend.keyEvents,
+        )
+        composeRule.onNodeWithContentDescription("Hide keyboard").assertIsDisplayed()
+    }
+
+    @Test
+    fun shortcutPressCannotCrossAnInputRelease() {
+        val session = renderCompactTyping()
+        val key = composeRule.onNodeWithTag("console-key-tab").assertIsDisplayed()
+        key.performTouchInput { down(center) }
+        composeRule.runOnIdle {
+            session.value = session.value.copy(inputReleaseGeneration = session.value.inputReleaseGeneration + 1)
+        }
+        key.performTouchInput { up() }
+        assertTrue(backend.keyEvents.isEmpty())
+        key.performTouchInput { click() }
+        assertEquals(listOf(RemoteKey.Tab to true, RemoteKey.Tab to false), backend.keyEvents)
+    }
+
+    @Test
+    fun microphoneKeysCommitComposingTextAndLeaveKeyboardOpen() {
+        val mic = TestMicrophone()
+        mic.state.value = MicrophoneState.Live(MicrophoneMeter())
+        renderConsole(features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic))
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { composeRule.activity.currentFocus?.onCheckIsTextEditor() == true }
+        composeRule.runOnIdle {
+            val ime = checkNotNull(composeRule.activity.currentFocus?.onCreateInputConnection(EditorInfo()))
+            assertTrue(ime.setComposingText("draft", 1))
+        }
+        composeRule.onNodeWithTag("console-key-enter").assertIsDisplayed().performClick()
+        composeRule.waitUntil(timeoutMillis = 2_000) { backend.committedText.isNotEmpty() }
+        assertEquals(listOf("draft" to KeyboardLayout.Us), backend.committedText)
+        assertEquals(listOf(RemoteKey.Enter to true, RemoteKey.Enter to false), backend.keyEvents)
+        composeRule.onNodeWithContentDescription("Hide keyboard").assertIsDisplayed()
+        assertTrue(mic.state.value is MicrophoneState.Live)
+    }
+
+    @Test
+    fun microphoneShortcutConfirmsShowsRealLevelsAndStopsWithOrWithoutThePad() {
+        val mic = TestMicrophone()
+        renderConsole(
+            virtualWindow = DpSize(360.dp, 740.dp),
+            features = ConsoleFeatureBundle(core = backend, appliance = null, microphone = mic),
+            showPanBarInstructions = mutableStateOf(true),
+        )
+        val shortcut = composeRule.onNodeWithTag("microphone-quick-action")
+        val stop = composeRule.onNodeWithTag("microphone-stop")
+        val signal = composeRule.onNodeWithTag("microphone-waveform", useUnmergedTree = true)
+        val enter = composeRule.onNodeWithTag("console-key-enter")
+        val backspace = composeRule.onNodeWithTag("console-key-backspace")
+        val tab = composeRule.onNodeWithTag("console-key-tab")
+        val keys = listOf(tab, backspace, enter)
+        fun keyPositions() = keys.map { it.assertIsDisplayed().fetchSemanticsNode().boundsInRoot }
+        val initialKeys = keyPositions()
+        val initialMic = shortcut.fetchSemanticsNode().boundsInRoot
+        val pad = composeRule.onNodeWithTag("view-navigation-pad")
+        val startBounds = pad.fetchSemanticsNode().boundsInRoot
+        val tips = composeRule.onNodeWithText("Double-tap to zoom")
+        tips.assertIsDisplayed()
+        shortcut.assertIsDisplayed().performClick()
+        assertEquals(0, mic.starts)
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        stop.assertIsDisplayed()
+        signal.assertDoesNotExist()
+        assertEquals(initialKeys, keyPositions())
+        assertEquals(initialMic, stop.fetchSemanticsNode().boundsInRoot)
+        stop.performClick()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+
+        shortcut.performClick()
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        val meter = MicrophoneMeter()
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(meter) }
+        signal.assertIsDisplayed()
+        assertEquals(initialKeys, keyPositions())
+        assertEquals(initialMic, stop.fetchSemanticsNode().boundsInRoot)
+        assertEquals(startBounds, pad.fetchSemanticsNode().boundsInRoot)
+        val waveBounds = signal.fetchSemanticsNode().boundsInRoot
+        val panel = composeRule.onNodeWithTag("view-navigation-panel").fetchSemanticsNode().boundsInRoot
+        assertEquals(startBounds.width, waveBounds.width, 1f)
+        assertTrue(waveBounds.width > panel.width / 2)
+        tips.assertDoesNotExist()
+        backspace.assertContentDescriptionEquals("Backspace").assertIsDisplayed().performTouchInput { click() }
+        enter.assertContentDescriptionEquals("Enter").assertIsDisplayed().performTouchInput { click() }
+        composeRule.onNodeWithContentDescription("Show keyboard").assertIsDisplayed()
+        assertEquals(
+            listOf(RemoteKey.Backspace to true, RemoteKey.Backspace to false, RemoteKey.Enter to true, RemoteKey.Enter to false),
+            backend.keyEvents,
+        )
+        assertEquals(0, backend.remoteInputCallCount)
+        assertWaveformFollowsAudio(meter)
+        val fit = pad.fetchSemanticsNode().config[SemanticsProperties.StateDescription]
+        signal.performTouchInput { doubleClick() }
+        assertTrue(fit != pad.fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        assertTrue(mic.state.value is MicrophoneState.Live)
+        composeRule.onNodeWithContentDescription("Show view controls").performClick()
+        stop.assertIsDisplayed()
+        backspace.assertIsDisplayed()
+        enter.assertIsDisplayed().performTouchInput { click() }
+        assertEquals(6, backend.keyEvents.size)
+        signal.assertIsDisplayed()
+        stop.performTouchInput { click() }
+        keyPositions()
+        signal.assertDoesNotExist()
+        composeRule.onNodeWithText("Double-tap to fit").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Hide view controls").performClick()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithContentDescription("Hide view pad").performScrollTo().performClick()
+        pad.assertDoesNotExist()
+        val hiddenPadKeys = keyPositions()
+        shortcut.assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("microphone-confirm").performClick()
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Live(MicrophoneMeter()) }
+        signal.assertIsDisplayed()
+        assertEquals(hiddenPadKeys, keyPositions())
+        enter.assertIsDisplayed()
+        backspace.assertIsDisplayed().performTouchInput { click() }
+        assertEquals(8, backend.keyEvents.size)
+        assertTrue(mic.state.value is MicrophoneState.Live)
+        stop.assertIsDisplayed().performClick()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(3, mic.starts)
+        composeRule.runOnIdle { mic.state.value = MicrophoneState.Failure.PermissionDenied }
+        composeRule.onNodeWithText("Open app settings").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        signal.assertDoesNotExist()
+        assertEquals(MicrophoneState.Off, mic.state.value)
+        assertEquals(3, mic.starts)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    @Test
+    fun quickZoomCanBeAdjustedAndResetFromControlsWithoutAMicrophone() {
+        val changes = mutableListOf<Int>()
+        renderConsole(onQuickZoomPercentChange = { changes += it })
+        composeRule.onNodeWithText("Double-tap to zoom").assertDoesNotExist()
+        composeRule.onNodeWithTag("microphone-quick-action").assertDoesNotExist()
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithText("Confirm before sharing microphone").assertDoesNotExist()
+        composeRule.onNodeWithTag("microphone-shortcuts").assertDoesNotExist()
+        val slider = composeRule.onNodeWithTag("quick-zoom-slider").performScrollTo()
+        slider.performSemanticsAction(SemanticsActions.SetProgress) { it(87f) }
+        composeRule.onNodeWithText("87%").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Reset zoom height to 78%").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(listOf(87, 78), changes) }
+        val toggle = composeRule.onNodeWithText("Show pan bar instructions")
+        toggle.performScrollTo().assertIsOff().performClick()
+        toggle.assertIsOn()
+    }
+
     @Test
     fun scrollPadSensitivityCanBeChangedFromConsoleSettings() {
         val sensitivity = androidx.compose.runtime.mutableFloatStateOf(1f)
@@ -1321,7 +2435,7 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
-    fun controlSheetShowsDiagnosticsWithoutResizingOrRecreatingVideoTarget() {
+    fun controlSheetShowsDiagnosticsWithoutShrinkingThePictureOrRecreatingVideoTarget() {
         renderConsole()
         composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls >= 1 }
 
@@ -1367,6 +2481,8 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithText("Connected", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Lab NanoKVM").assertIsDisplayed()
         composeRule.onNodeWithText("H.264 direct", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Drops 7", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Show session details").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Drops 7", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("Stalls 2", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText(
@@ -1374,11 +2490,15 @@ class ConsoleScreenInstrumentedTest {
         ).assertIsDisplayed()
         val previewWithSheet = composeRule.onNodeWithTag("remote-preview")
             .fetchSemanticsNode().boundsInRoot
-        assertEquals(
-            "The overlay sheet must not resize the video viewport",
-            previewBeforeSheet,
-            previewWithSheet,
-        )
+        val fittedHeight = previewBeforeSheet.width * 9f / 16f
+        if (fittedHeight <= previewBeforeSheet.height * 0.5f) {
+            // On tall screens, controls can use the letterbox below a full-width picture.
+            assertEquals(previewBeforeSheet.width, previewWithSheet.width, 1f)
+            assertEquals(fittedHeight, previewWithSheet.height, 1f)
+            assertEquals(previewBeforeSheet.top, previewWithSheet.top, 1f)
+        } else {
+            assertEquals(previewBeforeSheet, previewWithSheet)
+        }
         assertEquals(
             "Opening console chrome must not recreate the video Surface",
             attachCallsBeforeSheet,
@@ -1493,6 +2613,9 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithText("2.4.3").assertIsDisplayed()
         composeRule.onNodeWithText("NanoKVM-Full").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("192.0.2.250").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Redacted diagnostics").performClick()
+        composeRule.onNodeWithText("Dropped before first frame", substring = true).assertExists()
+        composeRule.onNodeWithText("192.0.2.250", substring = true).assertDoesNotExist()
     }
 
     @Test
@@ -1701,16 +2824,10 @@ class ConsoleScreenInstrumentedTest {
         val sessionState = MutableStateFlow(
             backend.session.value.copy(
                 connection = ConnectionState.Reconnecting,
-                status = ConsoleMessage.ReconnectAttemptDelayed(
-                    attempt = 2,
-                    maximumAttempts = 5,
-                    delaySeconds = 3,
-                ),
-                reconnectAttempt = 2,
-                reconnectMaximumAttempts = 5,
-                nextReconnectDelayMillis = 3_000L,
+                status = null,
             ),
         )
+        composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
             val session by sessionState.collectAsState()
             NanoKvmTheme(themeMode = ThemeMode.LIGHT, useDynamicColor = false) {
@@ -1731,39 +2848,57 @@ class ConsoleScreenInstrumentedTest {
             }
         }
 
+        composeRule.mainClock.advanceTimeBy(96)
         composeRule.onNodeWithTag("console-transient-status").assertIsDisplayed()
+        val pulse = composeRule.onNodeWithTag("reconnect-pulse")
+        val disconnect = composeRule.onNodeWithTag("transient-disconnect-action")
+        val originalDisconnectBounds = disconnect.fetchSemanticsNode().boundsInRoot
+        val firstFrame = pulse.captureToImage().asAndroidBitmap()
+        composeRule.mainClock.advanceTimeBy(400)
+        val nextFrame = pulse.captureToImage().asAndroidBitmap()
+        assertFalse("The signal should travel between endpoints", firstFrame.sameAs(nextFrame))
+        assertEquals(originalDisconnectBounds, disconnect.fetchSemanticsNode().boundsInRoot)
+        composeRule.mainClock.autoAdvance = true
+
         assertTextColor("Reconnecting", DarkConsoleColorScheme.onSurface)
         assertTextColor("Stop reconnecting", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Disconnect", DarkConsoleColorScheme.onActive)
-        assertTextColor("Attempt 2 of 5", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Next attempt in 3 seconds", DarkConsoleColorScheme.onSurface)
+        assertTextColor("Disconnect", DarkConsoleColorScheme.onSurface)
+        composeRule.onNodeWithText("Attempt", substring = true).assertDoesNotExist()
         assertTextColor(
             "Target: ${profile.name} (${profile.authority})",
             DarkConsoleColorScheme.onSurfaceMuted,
         )
-        assertTextColor(
-            "Reconnect attempt 2 of 5 in 3 seconds",
-            DarkConsoleColorScheme.onSurfaceMuted,
-        )
-
         composeRule.runOnIdle {
             sessionState.value = sessionState.value.copy(
                 connection = ConnectionState.Failed,
                 status = null,
-                reconnectAttempt = null,
-                reconnectMaximumAttempts = null,
-                nextReconnectDelayMillis = null,
             )
         }
+        pulse.assertDoesNotExist()
         assertTextColor("Connection failed", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Retry", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Disconnect", DarkConsoleColorScheme.onActive)
+        assertTextColor("Retry", DarkConsoleColorScheme.onActive)
+        assertTextColor("Disconnect", DarkConsoleColorScheme.onSurface)
 
         composeRule.runOnIdle {
             sessionState.value = sessionState.value.copy(connection = ConnectionState.Disconnected)
         }
         assertTextColor("Disconnected", DarkConsoleColorScheme.onSurface)
-        assertTextColor("Retry", DarkConsoleColorScheme.onSurface)
+        assertTextColor("Retry", DarkConsoleColorScheme.onActive)
+    }
+
+    @Test
+    fun clipboardTransferRingKeepsTheAccessibleStopAction() {
+        val session = backend.session as MutableStateFlow<BackendSession>
+        session.value = session.value.copy(
+            pasteProgress = RemotePasteProgress(operationToken = 1, sentKeystrokes = 4, totalKeystrokes = 10),
+        )
+        renderConsole()
+
+        composeRule.onNodeWithTag("clipboard-send-progress", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("console-clipboard-action")
+            .assertContentDescriptionEquals("Cancel clipboard typing · 4 of 10")
+            .performClick()
+        composeRule.runOnIdle { assertEquals(1, backend.cancelPasteCalls) }
     }
 
     @Test
@@ -1783,7 +2918,7 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
-    fun lightThemeDisabledLabelledQuickActionUsesReadableConsoleForeground() {
+    fun failedSessionsHideInputAndRetainReadableDisabledControls() {
         val failedSession = backend.session.value.copy(connection = ConnectionState.Failed)
         composeRule.setContent {
             NanoKvmTheme(themeMode = ThemeMode.LIGHT, useDynamicColor = false) {
@@ -1806,12 +2941,14 @@ class ConsoleScreenInstrumentedTest {
             }
         }
 
-        composeRule.onNodeWithTag("console-quick-actions-labelled").assertIsDisplayed()
-        composeRule.onNodeWithTag("console-clipboard-action").assertIsNotEnabled()
-        assertTextColor("Clipboard", DarkConsoleColorScheme.onSurfaceMuted)
-        assertTextContrast("Clipboard", DarkConsoleColorScheme.controlSurfaceElevated)
+        composeRule.onNodeWithTag("console-quick-actions").assertDoesNotExist()
+        composeRule.onNodeWithTag("remote-input-layer").assertDoesNotExist()
+        composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
+        composeRule.onNodeWithTag("retry-connection-action").assertIsDisplayed()
 
         composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithContentDescription("Show keyboard").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithContentDescription("Type phone clipboard").performScrollTo().assertIsNotEnabled()
         composeRule.onNodeWithTag("console-pointer-mode-controls").performScrollTo()
         composeRule.onNodeWithContentDescription("Capture input").assertIsNotEnabled()
         assertTextColor("Capture input", DarkConsoleColorScheme.onSurfaceMuted)
@@ -1825,7 +2962,11 @@ class ConsoleScreenInstrumentedTest {
 
     @Test
     fun controlSheetExposesAccessibleOneShotAuxiliaryMouseButtons() {
-        renderConsole(themeMode = ThemeMode.LIGHT, useDynamicColor = false)
+        renderConsole(
+            themeMode = ThemeMode.LIGHT,
+            useDynamicColor = false,
+            virtualWindow = DpSize(680.dp, 600.dp),
+        )
         val previewBeforeControls = composeRule.onNodeWithTag("remote-preview")
             .fetchSemanticsNode().boundsInRoot
 
@@ -1835,8 +2976,6 @@ class ConsoleScreenInstrumentedTest {
 
         composeRule.onNodeWithContentDescription("Open console controls").performClick()
         composeRule.onNodeWithTag("console-control-sheet").assertIsDisplayed()
-        // The horizontal rail is nested inside the vertically scrolling adaptive controls.
-        // Scroll the rail itself through the vertical ancestor before scrolling its children.
         composeRule.onNodeWithTag("console-mouse-controls")
             .performScrollTo()
         val middleButtonTextLayouts = mutableListOf<TextLayoutResult>()
@@ -1919,7 +3058,8 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithContentDescription("Show keyboard")
             .assertIsDisplayed()
             .assertHasClickAction()
-        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Open console controls")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithTag("console-control-sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("console-control-scrim")
             .assertIsDisplayed()
@@ -1938,7 +3078,8 @@ class ConsoleScreenInstrumentedTest {
             .performClick()
         composeRule.onNodeWithTag("view-navigation-pad").assertDoesNotExist()
         composeRule.onNodeWithTag("console-quick-actions").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Open console controls")
+            .performSemanticsAction(SemanticsActions.OnClick)
         composeRule.onNodeWithContentDescription("Dock view pad")
             .performScrollTo()
             .assertIsDisplayed()
@@ -1949,6 +3090,43 @@ class ConsoleScreenInstrumentedTest {
             .assertIsDisplayed()
             .assertHasClickAction()
             .performClick()
+    }
+
+    @Test
+    fun quickZoomMovesTheAttachedTextureAndFitsAgainWithoutSendingInput() {
+        val percent = mutableIntStateOf(78)
+        composeRule.setContent {
+            NanoKvmTheme {
+                RemoteViewport(
+                    input = backend,
+                    videoSurface = backend,
+                    remoteWidth = 1280,
+                    remoteHeight = 800,
+                    videoSurfaceGeneration = 0,
+                    pointerMode = PointerMode.Direct,
+                    fitRequest = 0,
+                    viewNavigationVisible = true,
+                    quickZoomPercent = percent.intValue,
+                    modifier = Modifier.requiredSize(360.dp, 720.dp),
+                )
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls >= 1 }
+        val bar = composeRule.onNodeWithTag("view-navigation-pad")
+        val fit = captureTextureTransform()
+        val inputCount = backend.remoteInputCallCount
+        bar.performTouchInput { doubleClick() }
+        val zoom = captureTextureTransform()
+        assertEquals(0.78f, zoom[Matrix.MSCALE_Y], 0.002f)
+        assertTrue(zoom[Matrix.MSCALE_X] > fit[Matrix.MSCALE_X])
+        composeRule.runOnIdle { percent.intValue = 100 }
+        val fullHeight = captureTextureTransform()
+        assertEquals(1f, fullHeight[Matrix.MSCALE_Y], 0.002f)
+        assertEquals(0f, fullHeight[Matrix.MTRANS_Y], 1f)
+        bar.performTouchInput { advanceEventTime(500); doubleClick() }
+        assertMatrixEquals("Double-tapping again must restore fit", fit, captureTextureTransform())
+        assertEquals(inputCount, backend.remoteInputCallCount)
+        assertEquals(1, backend.attachSurfaceCalls)
     }
 
     @Test
@@ -2220,6 +3398,24 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
+    fun fitAndImmersiveActionsAreVisibleImmediatelyAndVideoCancelDoesNotApply() {
+        renderConsole()
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Fit view").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Enter full screen").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("console-control-sheet").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Exit full screen").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Video settings").performScrollTo().performClick()
+        composeRule.onNodeWithText("1080p").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("60 fps").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("1080p").assertIsSelected()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.runOnIdle { assertNull(backend.lastVideoSettings) }
+    }
+
+    @Test
     fun videoSettingsReflectCurrentSessionAndApplyTypedTransport() {
         renderConsole()
 
@@ -2254,6 +3450,30 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
+    fun playingFallbackKeepsReasonInVideoSettingsWithoutWarning() {
+        val fallback = ConsoleMessage.VideoFallback(
+            VideoTransportDescriptor.DirectH264,
+            VideoTransportDescriptor.Mjpeg,
+            NanoKvmVideoFailureReason.FirstFrameTimeout,
+        )
+        val session = backend.session as MutableStateFlow<BackendSession>
+        session.value = session.value.copy(
+            connection = ConnectionState.Connected,
+            streamLabel = VideoStreamDescriptor.MjpegFallback,
+            lastVideoFallback = fallback,
+        )
+        renderConsole()
+
+        composeRule.onNodeWithTag("console-degraded-status").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithContentDescription("Video settings").performScrollTo().performClick()
+
+        composeRule.onNodeWithTag("video-applied-transport").assertIsDisplayed()
+        composeRule.onNodeWithTag("video-fallback-detail")
+            .assertTextContains("Timed out waiting for the first frame.", substring = true)
+    }
+
+    @Test
     fun frameDetectionPreferenceIsStagedUntilApplyAndDispatchedOnce() {
         val frameDetectionChanges = mutableListOf<Boolean>()
         renderConsole(
@@ -2277,6 +3497,117 @@ class ConsoleScreenInstrumentedTest {
             assertEquals(listOf(true), frameDetectionChanges)
             assertNull(backend.lastVideoSettings)
         }
+    }
+
+    @Test
+    fun openingControlsReleasesRemoteKeysAndReturnsHardwareFocusOnClose() {
+        renderConsole()
+        fun dispatch(action: Int, key: Int) {
+            composeRule.runOnIdle { composeRule.activity.dispatchKeyEvent(KeyEvent(action, key)) }
+        }
+
+        dispatch(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+        assertEquals(listOf(RemoteKey.A to true), backend.keyEvents)
+
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        assertEquals(listOf(RemoteKey.A to true, RemoteKey.A to false), backend.keyEvents)
+        dispatch(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_A)
+        dispatch(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B)
+        dispatch(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_B)
+        assertEquals(2, backend.keyEvents.size)
+
+        composeRule.onNodeWithContentDescription("Close controls").performScrollTo().performClick()
+        dispatch(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_C)
+        dispatch(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_C)
+        assertEquals(listOf(RemoteKey.C to true, RemoteKey.C to false), backend.keyEvents.takeLast(2))
+    }
+
+    @OptIn(ExperimentalMaterial3AdaptiveApi::class)
+    @Test
+    fun tallDockAndTabletopKeepControlsBelowVideoWithOneSurface() {
+        val tabletop = mutableStateOf(false)
+        composeRule.setContent {
+            NanoKvmTheme {
+                DeviceConfigurationOverride(
+                    DeviceConfigurationOverride.WindowSize(DpSize(680.dp, 800.dp)),
+                ) {
+                    val adaptiveInfo = currentWindowAdaptiveInfo()
+                    val hingeTop = with(LocalDensity.current) { 375.dp.toPx() }
+                    val hingeBottom = with(LocalDensity.current) { 397.dp.toPx() }
+                    val hingeRight = with(LocalDensity.current) { 680.dp.toPx() }
+                    val posture = if (tabletop.value) {
+                        Posture(
+                            isTabletop = true,
+                            hingeList = listOf(
+                                HingeInfo(
+                                    bounds = Rect(0f, hingeTop, hingeRight, hingeBottom),
+                                    isFlat = false,
+                                    isVertical = false,
+                                    isSeparating = true,
+                                    isOccluding = true,
+                                ),
+                            ),
+                        )
+                    } else {
+                        Posture()
+                    }
+                    ConsoleScreen(
+                        profile = profile,
+                        session = backend.session.collectAsState().value,
+                        input = backend,
+                        videoSurface = backend,
+                        features = backend.features,
+                        onDisconnect = {},
+                        sessionDraftOwner = sessionDraftOwner,
+                        clipboardGateway = ClipboardGateway { ClipboardReadResult.Unavailable },
+                        onSharedPasteConsumed = {},
+                        onScrollSensitivityChange = {},
+                        onMjpegFrameDetectionEnabledChange = {},
+                        windowAdaptiveInfo = WindowAdaptiveInfo(adaptiveInfo.windowSizeClass, posture),
+                        onPasswordChange = { _, _, password, _ -> password.fill('\u0000') },
+                    )
+                }
+            }
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls == 1 }
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        val preview = composeRule.onNodeWithTag("remote-preview")
+        val controls = composeRule.onNodeWithTag("console-control-sheet")
+        val pictureBottom = preview.fetchSemanticsNode().boundsInRoot.bottom
+        val dockTop = controls.fetchSemanticsNode().boundsInRoot.top
+        assertTrue("Video bottom $pictureBottom overlaps controls at $dockTop", pictureBottom <= dockTop)
+        composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
+
+        composeRule.runOnIdle { tabletop.value = true }
+        composeRule.onNodeWithTag("console-controls-tabletop").assertIsDisplayed()
+        assertTrue(
+            preview.fetchSemanticsNode().boundsInRoot.bottom <
+                controls.fetchSemanticsNode().boundsInRoot.top,
+        )
+        assertEquals(1, backend.attachSurfaceCalls)
+        assertEquals(0, backend.detachSurfaceCalls)
+        composeRule.onNodeWithContentDescription("Close controls").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Open console controls").assertIsDisplayed()
+        composeRule.onNodeWithTag("console-key-tab").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("console-key-backspace").assertIsDisplayed()
+        composeRule.onNodeWithTag("console-key-enter").assertIsDisplayed()
+        assertEquals(listOf(RemoteKey.Tab to true, RemoteKey.Tab to false), backend.keyEvents)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    @Test
+    fun compactFittedVideoIsClearWhileControlsAreOpen() {
+        renderConsole(virtualWindow = DpSize(417.dp, 800.dp))
+        composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls == 1 }
+        composeRule.onNodeWithContentDescription("Open console controls").performClick()
+        composeRule.onNodeWithTag("console-control-sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("view-navigation-panel").assertDoesNotExist()
+        val preview = composeRule.onNodeWithTag("remote-preview").fetchSemanticsNode().boundsInRoot
+        assertEquals(9f / 16f, preview.height / preview.width, 0.01f)
+        assertEquals(1, backend.attachSurfaceCalls)
+        assertEquals(0, backend.detachSurfaceCalls)
+        composeRule.onNodeWithContentDescription("Close controls").performScrollTo().performClick()
+        composeRule.onNodeWithTag("view-navigation-panel").assertIsDisplayed()
     }
 
     @Test
@@ -2310,15 +3641,15 @@ class ConsoleScreenInstrumentedTest {
     @Test
     fun resizingAcrossExpandedBreakpointMovesConsoleWithoutReattachingVideoSurface() {
         val layoutWidth = mutableIntStateOf(500)
+        var windowDensity = 1f
         composeRule.setContent {
             val session by backend.session.collectAsState()
             NanoKvmTheme {
-                Box(
-                    Modifier.requiredSize(
-                        width = layoutWidth.intValue.dp,
-                        height = 700.dp,
-                    ),
+                DeviceConfigurationOverride(
+                    DeviceConfigurationOverride.WindowSize(DpSize(layoutWidth.intValue.dp, 700.dp)),
                 ) {
+                    val density = LocalDensity.current.density
+                    androidx.compose.runtime.SideEffect { windowDensity = density }
                     ConsoleScreen(
                         profile = profile,
                         session = session,
@@ -2344,7 +3675,7 @@ class ConsoleScreenInstrumentedTest {
         composeRule.onNodeWithText("Controls").assertDoesNotExist()
         composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls == 1 }
         val compactPreview = composeRule.onNodeWithTag("remote-preview")
-            .fetchSemanticsNode().boundsInRoot
+            .fetchSemanticsNode().boundsInRoot.width / windowDensity
         val originalTextureView = composeRule.runOnIdle {
             findTextureView(composeRule.activity.window.decorView)
         }
@@ -2364,7 +3695,7 @@ class ConsoleScreenInstrumentedTest {
             .fetchSemanticsNode().boundsInRoot
         assertTrue(
             "The test host must really cross into a wider expanded composition",
-            expandedPreview.width > compactPreview.width + 100f,
+            expandedPreview.width / windowDensity > compactPreview + 100f,
         )
         assertEquals(
             "Entering an expanded supporting-pane layout must retain the decoder Surface",
@@ -2377,7 +3708,7 @@ class ConsoleScreenInstrumentedTest {
             composeRule.runOnIdle { findTextureView(composeRule.activity.window.decorView) },
         )
 
-        composeRule.runOnIdle { layoutWidth.intValue = 600 }
+        composeRule.runOnIdle { layoutWidth.intValue = 620 }
         composeRule.onNodeWithTag("console-layout-single-pane").assertExists()
         composeRule.onNodeWithTag("console-quick-actions-icons").assertDoesNotExist()
         composeRule.onNodeWithTag("console-quick-actions-labelled").assertIsDisplayed()
@@ -2403,11 +3734,8 @@ class ConsoleScreenInstrumentedTest {
         composeRule.setContent {
             val session by backend.session.collectAsState()
             NanoKvmTheme {
-                Box(
-                    Modifier.requiredSize(
-                        width = 900.dp,
-                        height = layoutHeight.intValue.dp,
-                    ),
+                DeviceConfigurationOverride(
+                    DeviceConfigurationOverride.WindowSize(DpSize(900.dp, layoutHeight.intValue.dp)),
                 ) {
                     ConsoleScreen(
                         profile = profile,
@@ -2467,6 +3795,7 @@ class ConsoleScreenInstrumentedTest {
     fun twoHundredPercentTextKeepsPrimaryAndRecoveryActionsReadable() {
         @Suppress("UNCHECKED_CAST")
         val mutableSession = backend.session as MutableStateFlow<BackendSession>
+        val heightDp = mutableIntStateOf(700)
         composeRule.setContent {
             val session by mutableSession.collectAsState()
             val baseDensity = LocalDensity.current
@@ -2474,7 +3803,7 @@ class ConsoleScreenInstrumentedTest {
                 LocalDensity provides Density(baseDensity.density, fontScale = 2f),
             ) {
                 NanoKvmTheme {
-                    Box(Modifier.requiredSize(width = 411.dp, height = 700.dp)) {
+                    Box(Modifier.requiredSize(width = 411.dp, height = heightDp.intValue.dp)) {
                         ConsoleScreen(
                             profile = profile,
                             session = session,
@@ -2539,9 +3868,16 @@ class ConsoleScreenInstrumentedTest {
             .fetchSemanticsNode().boundsInRoot
         val disconnect = composeRule.onNodeWithTag("transient-disconnect-action")
             .fetchSemanticsNode().boundsInRoot
-        assertTrue("Large-text recovery actions must not overlap", retry.bottom <= disconnect.top + 1f)
+        assertRectsDoNotOverlap(retry, disconnect, "Large-text recovery actions must not overlap")
         assertTrue(retry.left >= preview.left - 1f && retry.right <= preview.right + 1f)
         assertTrue(disconnect.left >= preview.left - 1f && disconnect.right <= preview.right + 1f)
+
+        composeRule.runOnIdle {
+            heightDp.intValue = 240
+            mutableSession.value = mutableSession.value.copy(connection = ConnectionState.Reconnecting)
+        }
+        composeRule.onNodeWithTag("stop-reconnect-action").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("transient-disconnect-action").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -2794,57 +4130,47 @@ class ConsoleScreenInstrumentedTest {
         themeMode: ThemeMode = ThemeMode.SYSTEM,
         useDynamicColor: Boolean = true,
         activity: ComponentActivity? = null,
+        connectedSession: BackendSession = backend.session.value,
+        virtualWindow: DpSize? = if (compactLandscape) DpSize(360.dp, 240.dp) else null,
+        features: ConsoleFeatureBundle = backend.features,
+        onQuickZoomPercentChange: (Int) -> Unit = {},
+        showPanBarInstructions: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
+        skipMicrophoneConfirmation: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
+        shortcuts: androidx.compose.runtime.MutableState<MinimalModeShortcuts> = mutableStateOf(MinimalModeShortcuts.Default),
     ) {
-        val connectedSession = backend.session.value
+        val console: @Composable () -> Unit = {
+            ConsoleScreen(
+                profile = profile,
+                session = connectedSession,
+                input = backend,
+                videoSurface = backend,
+                features = features,
+                onDisconnect = { backend.disconnectCalls++ },
+                sessionDraftOwner = sessionDraftOwner,
+                clipboardGateway = clipboardGateway,
+                pendingSharedPaste = pendingSharedPaste,
+                onSharedPasteConsumed = onSharedPasteConsumed,
+                onScrollSensitivityChange = {},
+                onQuickZoomPercentChange = onQuickZoomPercentChange,
+                showPanBarInstructions = showPanBarInstructions.value,
+                onShowPanBarInstructionsChange = { showPanBarInstructions.value = it },
+                skipMicrophoneConfirmation = skipMicrophoneConfirmation.value,
+                onSkipMicrophoneConfirmationChange = { skipMicrophoneConfirmation.value = it },
+                minimalModeShortcuts = shortcuts.value,
+                onMinimalModeShortcutsChange = { shortcuts.value = it },
+                mjpegFrameDetectionEnabled = mjpegFrameDetectionEnabled,
+                onMjpegFrameDetectionEnabledChange = onMjpegFrameDetectionEnabledChange,
+                onPasswordChange = { _, _, password, _ -> password.fill('\u0000') },
+            )
+        }
         val content: @Composable () -> Unit = {
             NanoKvmTheme(themeMode = themeMode, useDynamicColor = useDynamicColor) {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.TopStart,
-                ) {
-                    if (compactLandscape) {
-                        Box(Modifier.requiredSize(width = 360.dp, height = 240.dp)) {
-                            ConsoleScreen(
-                                profile = profile,
-                                session = connectedSession,
-                                input = backend,
-                                videoSurface = backend,
-                                features = backend.features,
-                                onDisconnect = { backend.disconnectCalls++ },
-                                sessionDraftOwner = sessionDraftOwner,
-                                clipboardGateway = clipboardGateway,
-                                pendingSharedPaste = pendingSharedPaste,
-                                onSharedPasteConsumed = onSharedPasteConsumed,
-                                onScrollSensitivityChange = {},
-                                mjpegFrameDetectionEnabled = mjpegFrameDetectionEnabled,
-                                onMjpegFrameDetectionEnabledChange =
-                                    onMjpegFrameDetectionEnabledChange,
-                                onPasswordChange = { _, _, password, _ ->
-                                    password.fill('\u0000')
-                                },
-                            )
-                        }
-                    } else {
-                        ConsoleScreen(
-                            profile = profile,
-                            session = connectedSession,
-                            input = backend,
-                            videoSurface = backend,
-                            features = backend.features,
-                            onDisconnect = { backend.disconnectCalls++ },
-                            sessionDraftOwner = sessionDraftOwner,
-                            clipboardGateway = clipboardGateway,
-                            pendingSharedPaste = pendingSharedPaste,
-                            onSharedPasteConsumed = onSharedPasteConsumed,
-                            onScrollSensitivityChange = {},
-                            mjpegFrameDetectionEnabled = mjpegFrameDetectionEnabled,
-                            onMjpegFrameDetectionEnabledChange =
-                                onMjpegFrameDetectionEnabledChange,
-                            onPasswordChange = { _, _, password, _ ->
-                                password.fill('\u0000')
-                            },
-                        )
+                if (virtualWindow != null) {
+                    DeviceConfigurationOverride(DeviceConfigurationOverride.WindowSize(virtualWindow)) {
+                        console()
                     }
+                } else {
+                    console()
                 }
             }
         }
@@ -2931,7 +4257,7 @@ private fun colorContrastRatio(first: Int, second: Int): Double {
 
 private val TEST_VIDEO_COLOR = Color.rgb(31, 190, 142)
 
-private class RecordingConsoleBackend : ConsoleBackend {
+private class RecordingConsoleBackend : ConsoleBackend, NanoKvmApplianceControls {
     val mutablePicoClawState = MutableStateFlow(
         PicoClawUiState(support = PicoClawSupport.Supported),
     )
@@ -3014,10 +4340,13 @@ private class RecordingConsoleBackend : ConsoleBackend {
     var disconnectCalls = 0
     var lastVideoSettings: VideoSettings? = null
     var surfaceFillColor: Int? = null
-    var absoluteMoveCalls = 0
+    val absoluteMoves = mutableListOf<Pair<Int, Int>>()
+    val absoluteMoveCalls get() = absoluteMoves.size
     var relativeMoveCalls = 0
+    var relativePointer: Boolean? = null
     var mouseButtonCalls = 0
     val mouseButtonEvents = mutableListOf<Pair<MouseButton, Boolean>>()
+    val keyEvents = mutableListOf<Pair<RemoteKey, Boolean>>()
     val scrollSteps = mutableListOf<Int>()
     val horizontalScrollSteps = mutableListOf<Int>()
     val powerActions = mutableListOf<PowerAction>()
@@ -3030,8 +4359,8 @@ private class RecordingConsoleBackend : ConsoleBackend {
     @Volatile var picoClawSurfaceIsVisible = false
     var picoClawEntryCalls = 0
     private val phase3Controls = object : NoOpPhase3Controls() {
-        override fun setPhase3SurfaceVisible(visible: Boolean) {
-            phase3SurfaceIsVisible = visible
+        override fun setPhase3Surface(surface: org.nanokvm.mobile.runtime.Phase3Surface?) {
+            phase3SurfaceIsVisible = surface != null
         }
 
         override fun setPhase3HidMode(
@@ -3083,7 +4412,7 @@ private class RecordingConsoleBackend : ConsoleBackend {
 
     override fun reconnect() = Unit
     override fun cancelReconnect() = Unit
-    override fun setForeground(isForeground: Boolean) = Unit
+    override fun setForeground(isForeground: Boolean, abandonConnection: Boolean) = Unit
     override fun attachVideoSurface(surface: Surface) {
         attachSurfaceCalls++
         surfaceFillColor?.let { color ->
@@ -3098,7 +4427,10 @@ private class RecordingConsoleBackend : ConsoleBackend {
         detachSurfaceCalls++
     }
     override fun moveAbsolute(x: Int, y: Int, buttons: Set<MouseButton>) {
-        absoluteMoveCalls++
+        absoluteMoves += x to y
+    }
+    override fun selectRelativePointer(relative: Boolean) {
+        relativePointer = relative
     }
     override fun moveRelative(deltaX: Int, deltaY: Int, buttons: Set<MouseButton>) {
         relativeMoveCalls++
@@ -3134,7 +4466,9 @@ private class RecordingConsoleBackend : ConsoleBackend {
         return RemoteTextEditResult.Submitted
     }
 
-    override fun key(key: RemoteKey, pressed: Boolean) = Unit
+    override fun key(key: RemoteKey, pressed: Boolean) {
+        keyEvents += key to pressed
+    }
     override fun releaseAllInput() {
         releaseAllCalls++
     }
@@ -3153,5 +4487,9 @@ private class RecordingConsoleBackend : ConsoleBackend {
         pasteRequests += request
         pastedText += request.content
     }
-    override fun cancelPaste() = Unit
+    var cancelPasteCalls = 0
+
+    override fun cancelPaste() {
+        cancelPasteCalls++
+    }
 }

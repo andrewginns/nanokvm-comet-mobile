@@ -29,7 +29,9 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.nanokvm.mobile.DeviceTarget
 import org.nanokvm.mobile.data.HostProfile
+import org.nanokvm.mobile.data.microphonePromptKey
 import org.nanokvm.mobile.clipboard.ClipboardPayloadAnalyzer
 import org.nanokvm.mobile.data.AppSettings
 import org.nanokvm.mobile.data.AppSettingsStore
@@ -48,8 +50,11 @@ import org.nanokvm.mobile.runtime.ConnectionState
 import org.nanokvm.mobile.runtime.ConnectOutcome
 import org.nanokvm.mobile.runtime.ConnectRequest
 import org.nanokvm.mobile.runtime.ConsoleBackend
+import org.nanokvm.mobile.runtime.NanoKvmApplianceControls
 import org.nanokvm.mobile.runtime.ConsoleMessage
 import org.nanokvm.mobile.runtime.KeyboardLayout
+import org.nanokvm.mobile.runtime.DesktopSettings
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.runtime.MouseButton
 import org.nanokvm.mobile.runtime.NanoKvmAdministrationAccountSnapshot
 import org.nanokvm.mobile.runtime.NanoKvmAdministrationError
@@ -108,6 +113,79 @@ class AppViewModelTest {
     }
 
     @Test
+    fun minimalModeShortcutsOnlyWriteForTheCurrentConsole() = runTest(dispatcher) {
+        val desk = HostProfile.Default
+        val other = desk.copy(id = "other")
+        val repository = FakeProfilesRepository(ProfileCatalogState.Ready(listOf(desk, other)))
+        val viewModel = viewModel(repository, FakeSavedCredentials(), FakeConsoleBackend())
+        advanceUntilIdle()
+        viewModel.setMinimalModeShortcuts(desk, MinimalModeShortcuts.Disabled)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.minimalModeShortcuts.isEmpty())
+        connectConsole(viewModel, desk)
+        viewModel.setMinimalModeShortcuts(desk, MinimalModeShortcuts.Disabled)
+        viewModel.setMinimalModeShortcuts(other, MinimalModeShortcuts.Default)
+        advanceUntilIdle()
+        val expected = mapOf(desk.microphonePromptKey() to MinimalModeShortcuts.Disabled)
+        assertEquals(expected, viewModel.state.value.minimalModeShortcuts)
+        viewModel.disconnect()
+        advanceUntilIdle()
+        viewModel.setMinimalModeShortcuts(desk, MinimalModeShortcuts.Default)
+        advanceUntilIdle()
+        assertEquals(expected, viewModel.state.value.minimalModeShortcuts)
+    }
+
+    @Test
+    fun microphonePromptChoiceOnlyWritesForTheCurrentConsole() = runTest(dispatcher) {
+        val desk = HostProfile.Default
+        val other = desk.copy(id = "other")
+        val repository = FakeProfilesRepository(ProfileCatalogState.Ready(listOf(desk, other)))
+        val viewModel = viewModel(repository, FakeSavedCredentials(), FakeConsoleBackend())
+        advanceUntilIdle()
+        viewModel.setSkipMicrophoneConfirmation(desk, true)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.skippedMicrophonePrompts.isEmpty())
+        connectConsole(viewModel, desk)
+        viewModel.setSkipMicrophoneConfirmation(desk, true)
+        viewModel.setSkipMicrophoneConfirmation(other, true)
+        advanceUntilIdle()
+        assertEquals(setOf(desk.microphonePromptKey()), viewModel.state.value.skippedMicrophonePrompts)
+        viewModel.disconnect()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.screen is AppScreen.Profiles)
+        viewModel.setSkipMicrophoneConfirmation(desk, false)
+        advanceUntilIdle()
+        assertEquals(setOf(desk.microphonePromptKey()), viewModel.state.value.skippedMicrophonePrompts)
+        connectConsole(viewModel, desk)
+        viewModel.setSkipMicrophoneConfirmation(desk, false)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.skippedMicrophonePrompts.isEmpty())
+    }
+
+    @Test
+    fun quickZoomIsCollectedAndSavedWithinTheSliderRange() = runTest(dispatcher) {
+        val settings = FakeAppSettingsStore(AppSettings(quickZoomPercent = 85))
+        val viewModel = viewModel(
+            FakeProfilesRepository(ProfileCatalogState.Ready(emptyList())),
+            FakeSavedCredentials(),
+            FakeConsoleBackend(),
+            appSettings = settings,
+        )
+        advanceUntilIdle()
+        assertEquals(85, viewModel.state.value.quickZoomPercent)
+        assertFalse(viewModel.state.value.showPanBarInstructions)
+        viewModel.setShowPanBarInstructions(true)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.showPanBarInstructions)
+        for ((input, expected) in listOf(0 to 50, 120 to 100, 78 to 78)) {
+            viewModel.setQuickZoomPercent(input)
+            advanceUntilIdle()
+            assertEquals(expected, viewModel.state.value.quickZoomPercent)
+            assertTrue(viewModel.state.value.showPanBarInstructions)
+        }
+    }
+
+    @Test
     fun appearanceIsCollectedAndPersistedThroughAppSettings() = runTest(dispatcher) {
         val settings = FakeAppSettingsStore(
             AppSettings(themeMode = ThemeMode.LIGHT, useDynamicColor = false),
@@ -131,6 +209,149 @@ class AppViewModelTest {
         assertEquals(listOf(true), settings.savedDynamicColorValues)
         assertEquals(ThemeMode.DARK, viewModel.state.value.themeMode)
         assertTrue(viewModel.state.value.useDynamicColor)
+    }
+
+    @Test
+    fun freshLaunchReconnectsToLastSuccessfulProfileThroughNormalUnlockOnce() = runTest(dispatcher) {
+        val other = HostProfile.Default
+        val last = other.copy(id = "rack", name = "Rack KVM")
+        val repository = FakeProfilesRepository(ProfileCatalogState.Ready(listOf(other, last)))
+        val manualBackend = FakeConsoleBackend()
+        val first = viewModel(
+            repository, FakeSavedCredentials(), manualBackend, freshLauncherLaunch = true,
+        )
+        advanceUntilIdle()
+        connectConsole(first, last)
+        first.disconnect()
+        advanceUntilIdle()
+        manualBackend.connectHandler = { ConnectOutcome.Failed(ConnectionFailure.Unexpected) }
+        first.connect(other, "wrong".toCharArray())
+        advanceUntilIdle()
+        first.cancelToProfiles()
+        first.setReconnectOnLaunch(true)
+        advanceUntilIdle()
+        assertEquals(AppScreen.Profiles, first.state.value.screen)
+        assertNull(first.state.value.passwordEntryProfile)
+
+        val backend = FakeConsoleBackend()
+        val results = MutableSharedFlow<CredentialPromptResult>()
+        val launch = viewModel(
+            repository, FakeSavedCredentials(mutableSetOf(last.id)), backend, results,
+            freshLauncherLaunch = true,
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("preflight"), backend.events)
+        val unlock = checkNotNull(launch.state.value.credentialPrompt)
+        assertEquals(CredentialPromptKind.Unlock, unlock.kind)
+        assertEquals(last.name, unlock.profileName)
+        results.emit(CredentialPromptResult.Authenticated(unlock.id))
+        advanceUntilIdle()
+        assertEquals(AppScreen.Console(last), launch.state.value.screen)
+
+        launch.disconnect()
+        launch.setForeground(false)
+        launch.setForeground(true)
+        advanceUntilIdle()
+        assertEquals(AppScreen.Profiles, launch.state.value.screen)
+        assertEquals(listOf("preflight", "connect", "disconnect"), backend.events)
+    }
+
+    @Test
+    fun launchWaitsForForegroundAndPasswordEntryCanBeCancelledBackToTheList() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val repository = FakeProfilesRepository(
+            ProfileCatalogState.Ready(
+                listOf(profile), reconnectOnLaunch = true, lastConnectedProfileId = profile.id,
+            ),
+        )
+        val backend = FakeConsoleBackend()
+        val launch = viewModel(
+            repository, FakeSavedCredentials(), backend,
+            freshLauncherLaunch = true,
+            startInForeground = false,
+        )
+        advanceUntilIdle()
+        assertTrue(backend.events.isEmpty())
+        launch.setForeground(true)
+        advanceUntilIdle()
+        assertEquals(profile, launch.state.value.passwordEntryProfile)
+        launch.dismissPasswordEntry()
+        launch.setReconnectOnLaunch(false)
+        advanceUntilIdle()
+        assertFalse(launch.state.value.reconnectOnLaunch)
+        launch.setReconnectOnLaunch(true)
+        launch.setForeground(true)
+        advanceUntilIdle()
+        assertNull(launch.state.value.passwordEntryProfile)
+        assertEquals(AppScreen.Profiles, launch.state.value.screen)
+        assertEquals(listOf("preflight"), backend.events)
+    }
+
+    @Test
+    fun failureToRememberAConnectionStillOpensTheAuthenticatedConsole() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val repository = FakeProfilesRepository(
+            ProfileCatalogState.Ready(listOf(profile)),
+            recordFailure = IOException("storage unavailable"),
+        )
+        val viewModel = viewModel(repository, FakeSavedCredentials(), FakeConsoleBackend())
+        advanceUntilIdle()
+        connectConsole(viewModel, profile)
+        assertSameNotice(
+            AppNotice.Simple(SimpleNotice.LastConnectionSaveFailed),
+            viewModel.state.value.pendingAppNotices.single().content,
+        )
+    }
+
+    @Test
+    fun disabledMissingOrUnreadableLaunchTargetKeepsTheConnectionList() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val catalog = ProfileCatalogState.Ready(listOf(profile), lastConnectedProfileId = profile.id)
+        val catalogs = listOf(
+            catalog,
+            catalog.copy(reconnectOnLaunch = true, lastConnectedProfileId = null),
+            catalog.copy(reconnectOnLaunch = true, lastConnectedProfileId = "deleted"),
+            ProfileCatalogState.Unavailable,
+            ProfileCatalogState.Corrupted,
+        )
+        for (initial in catalogs) {
+            val backend = FakeConsoleBackend()
+            val launch = viewModel(
+                FakeProfilesRepository(initial), FakeSavedCredentials(), backend,
+                freshLauncherLaunch = true,
+            )
+            advanceUntilIdle()
+            assertEquals(AppScreen.Profiles, launch.state.value.screen)
+            assertTrue(backend.events.isEmpty())
+        }
+    }
+
+    @Test
+    fun restorationShareAndBackgroundBeforeProfilesLoadSkipLaunchReconnect() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val repository = FakeProfilesRepository(
+            ProfileCatalogState.Ready(
+                listOf(profile), reconnectOnLaunch = true, lastConnectedProfileId = profile.id,
+            ),
+        )
+        val restoredBackend = FakeConsoleBackend()
+        val sharedBackend = FakeConsoleBackend()
+        val stoppedBackend = FakeConsoleBackend()
+        viewModel(repository, FakeSavedCredentials(), restoredBackend)
+        val shared = viewModel(
+            repository, FakeSavedCredentials(), sharedBackend, freshLauncherLaunch = true,
+        )
+        shared.receiveSharedPlainText(ClipboardPayloadAnalyzer.analyzeDirectPlainText("shared text"))
+        val stopped = viewModel(
+            repository, FakeSavedCredentials(), stoppedBackend, freshLauncherLaunch = true,
+        )
+        stopped.setForeground(false)
+        advanceUntilIdle()
+        stopped.setForeground(true)
+        advanceUntilIdle()
+        assertTrue(restoredBackend.events.isEmpty())
+        assertTrue(sharedBackend.events.isEmpty())
+        assertTrue(stoppedBackend.events.isEmpty())
     }
 
     @Test
@@ -382,6 +603,42 @@ class AppViewModelTest {
     }
 
     @Test
+    fun savedPasswordUnlockRequestsFreshCodesOnlyOnTargetsWithTotp() = runTest(dispatcher) {
+        val profile = HostProfile.Default.copy(requiresTotp = true)
+        val codes = mutableListOf<String>()
+        val backend = FakeConsoleBackend().apply {
+            connectHandler = {
+                assertEquals("test-only-password", it.password.concatToString())
+                codes += it.totp.concatToString()
+                ConnectOutcome.Connected
+            }
+        }
+        val prompts = MutableSharedFlow<CredentialPromptResult>(extraBufferCapacity = 1)
+        val credentials = FakeSavedCredentials(mutableSetOf(profile.id))
+        val vm = viewModel(FakeProfilesRepository(ProfileCatalogState.Ready(listOf(profile))), credentials, backend, prompts)
+        advanceUntilIdle()
+        for (code in listOf("001234", "999001")) {
+            vm.prepareConnection(profile)
+            advanceUntilIdle()
+            prompts.emit(CredentialPromptResult.Authenticated(checkNotNull(vm.state.value.credentialPrompt).id))
+            advanceUntilIdle()
+            if (DeviceTarget.supportsTotp) {
+                assertEquals(profile, vm.state.value.totpProfile)
+                vm.submitTotp("12345")
+                assertEquals(profile, vm.state.value.totpProfile)
+                vm.submitTotp(code)
+                advanceUntilIdle()
+            }
+            assertNull(vm.state.value.totpProfile)
+            assertEquals(AppScreen.Console(profile), vm.state.value.screen)
+            vm.disconnect()
+            advanceUntilIdle()
+        }
+        assertEquals(if (DeviceTarget.supportsTotp) listOf("001234", "999001") else listOf("", ""), codes)
+        assertEquals(0, credentials.stageCalls)
+    }
+
+    @Test
     fun typedConnectionFailureBecomesTargetAwareRetryIssueAndClearsPassword() = runTest(dispatcher) {
         val profile = HostProfile.Default.copy(name = "Rack KVM", host = "rack-kvm.local")
         val backend = FakeConsoleBackend().apply {
@@ -435,6 +692,29 @@ class AppViewModelTest {
         assertEquals(ConnectionFailure.CertificateDateInvalid, issue.failure)
         assertNull(issue.primaryRecovery)
         assertTrue(viewModel.state.value.pendingAppNotices.isEmpty())
+    }
+
+    @Test
+    fun unreachableDestinationOffersRetryAndEditingBeforePasswordEntry() = runTest(dispatcher) {
+        val profile = HostProfile.Default
+        val backend = FakeConsoleBackend(
+            trustOutcome = TrustPreflightOutcome.Failed(ConnectionFailure.Unreachable, retryable = true),
+        )
+        val viewModel = viewModel(
+            FakeProfilesRepository(ProfileCatalogState.Ready(listOf(profile))),
+            FakeSavedCredentials(),
+            backend,
+        )
+        advanceUntilIdle()
+        viewModel.prepareConnection(profile)
+        advanceUntilIdle()
+        val issue = viewModel.state.value.screen as AppScreen.ConnectionIssue
+        assertEquals(ConnectionIssueRecovery.Retry, issue.primaryRecovery)
+        assertTrue(issue.canEdit)
+        assertNull(viewModel.state.value.passwordEntryProfile)
+        viewModel.editConnectionIssue()
+        assertEquals(AppScreen.EditProfile(profile, isNew = false), viewModel.state.value.screen)
+        assertEquals(listOf("preflight"), backend.events)
     }
 
     @Test
@@ -1231,6 +1511,8 @@ class AppViewModelTest {
         appSettings: FakeAppSettingsStore = FakeAppSettingsStore(),
         localNetworkAccess: LocalNetworkAccess = LocalNetworkAccess.Unrestricted,
         savedStateHandle: SavedStateHandle = SavedStateHandle(),
+        freshLauncherLaunch: Boolean = false,
+        startInForeground: Boolean = true,
     ) = AppViewModel(
         profilesRepository = profiles,
         appSettingsStore = appSettings,
@@ -1239,7 +1521,8 @@ class AppViewModelTest {
         credentialResults = promptResults,
         savedStateHandle = savedStateHandle,
         localNetworkAccess = localNetworkAccess,
-    )
+        freshLauncherLaunch = freshLauncherLaunch,
+    ).also { if (startInForeground) it.setForeground(true) }
 
     private fun certificate() = CertificateDetails(
         sha256 = "AA:BB",
@@ -1279,6 +1562,16 @@ private class FakeAppSettingsStore(
         mutableSettings.value = mutableSettings.value.copy(scrollSensitivity = sensitivity)
     }
 
+    override suspend fun setQuickZoomPercent(percent: Int) {
+        writeFailure?.let { throw it }
+        mutableSettings.value = mutableSettings.value.copy(quickZoomPercent = percent)
+    }
+
+    override suspend fun setShowPanBarInstructions(enabled: Boolean) {
+        writeFailure?.let { throw it }
+        mutableSettings.value = mutableSettings.value.copy(showPanBarInstructions = enabled)
+    }
+
     override suspend fun setThemeMode(themeMode: ThemeMode) {
         writeFailure?.let { throw it }
         savedThemeModes += themeMode
@@ -1289,6 +1582,16 @@ private class FakeAppSettingsStore(
         writeFailure?.let { throw it }
         savedDynamicColorValues += enabled
         mutableSettings.value = mutableSettings.value.copy(useDynamicColor = enabled)
+    }
+
+    override suspend fun setKeyboardLayout(layout: KeyboardLayout) {
+        writeFailure?.let { throw it }
+        mutableSettings.value = mutableSettings.value.copy(keyboardLayout = layout)
+    }
+
+    override suspend fun setTrackpadDefault(enabled: Boolean) {
+        writeFailure?.let { throw it }
+        mutableSettings.value = mutableSettings.value.copy(trackpadDefault = enabled)
     }
 
     override suspend fun setMjpegFrameDetectionEnabled(enabled: Boolean) {
@@ -1302,13 +1605,48 @@ private class FakeLocalNetworkAccess(var granted: Boolean) : LocalNetworkAccess 
     override fun isGranted(): Boolean = granted
 }
 
-private class FakeProfilesRepository(initial: ProfileCatalogState) : ProfilesRepository {
+private class FakeProfilesRepository(
+    initial: ProfileCatalogState,
+    private val recordFailure: Throwable? = null,
+) : ProfilesRepository {
     private val mutableProfiles = MutableStateFlow(initial)
     override val profiles: Flow<ProfileCatalogState> = mutableProfiles
     var deleteCalls = 0
     var resetCalls = 0
     var upsertCalls = 0
     val upsertedProfiles = mutableListOf<HostProfile>()
+
+    override suspend fun setReconnectOnLaunch(enabled: Boolean) {
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        mutableProfiles.value = catalog.copy(reconnectOnLaunch = enabled)
+    }
+
+    override suspend fun setDesktopSettings(profile: HostProfile, settings: DesktopSettings) {
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        mutableProfiles.value = catalog.copy(
+            desktopSettings = catalog.desktopSettings + (profile.microphonePromptKey() to settings),
+        )
+    }
+
+    override suspend fun setMinimalModeShortcuts(profile: HostProfile, shortcuts: MinimalModeShortcuts) {
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        mutableProfiles.value = catalog.copy(
+            minimalModeShortcuts = catalog.minimalModeShortcuts + (profile.microphonePromptKey() to shortcuts),
+        )
+    }
+
+    override suspend fun setSkipMicrophoneConfirmation(profile: HostProfile, skip: Boolean) {
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        val key = profile.microphonePromptKey()
+        val existing = catalog.skippedMicrophonePrompts
+        mutableProfiles.value = catalog.copy(skippedMicrophonePrompts = if (skip) existing + key else existing - key)
+    }
+
+    override suspend fun recordConnectedProfile(profileId: String) {
+        recordFailure?.let { throw it }
+        val catalog = mutableProfiles.value as ProfileCatalogState.Ready
+        mutableProfiles.value = catalog.copy(lastConnectedProfileId = profileId)
+    }
 
     override suspend fun upsert(profile: HostProfile) {
         upsertCalls++
@@ -1378,7 +1716,7 @@ private class FakeConsoleBackend(
         CertificateTrustSource.System,
         CertificateDetails("AA", "subject", "issuer", emptyList(), "from", "to"),
     ),
-) : ConsoleBackend, NanoKvmPasswordChangeFeatureOwner {
+) : ConsoleBackend, NanoKvmApplianceControls, NanoKvmPasswordChangeFeatureOwner {
     private val mutableSession = MutableStateFlow(BackendSession())
     override val session = mutableSession
     override val features = ConsoleFeatureBundle(core = this, passwordChange = this)
@@ -1407,7 +1745,7 @@ private class FakeConsoleBackend(
     }
     override fun reconnect() = Unit
     override fun cancelReconnect() = Unit
-    override fun setForeground(isForeground: Boolean) = Unit
+    override fun setForeground(isForeground: Boolean, abandonConnection: Boolean) = Unit
     override fun attachVideoSurface(surface: Surface) = Unit
     override fun detachVideoSurface(surface: Surface) = Unit
     override fun moveAbsolute(x: Int, y: Int, buttons: Set<MouseButton>) = Unit

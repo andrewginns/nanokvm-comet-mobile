@@ -15,6 +15,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,19 +27,26 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffold
+import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
+import androidx.compose.material3.adaptive.layout.ThreePaneScaffoldValue
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirective
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,7 +62,11 @@ import androidx.lifecycle.repeatOnLifecycle
 import org.nanokvm.mobile.R
 import org.nanokvm.mobile.clipboard.ClipboardGateway
 import org.nanokvm.mobile.data.HostProfile
+import org.nanokvm.mobile.data.microphonePromptKey
+import org.nanokvm.mobile.runtime.DesktopSettings
+import org.nanokvm.mobile.runtime.MinimalModeShortcuts
 import org.nanokvm.mobile.security.CredentialAuthenticator
+import org.nanokvm.mobile.ui.components.ConnectionPulse
 import org.nanokvm.mobile.ui.screens.CertificateReviewScreen
 import org.nanokvm.mobile.ui.screens.ConsoleScreen
 import org.nanokvm.mobile.ui.screens.ProfileEditorScreen
@@ -107,6 +119,10 @@ fun NanoKvmApp(
             }
         }
 
+        state.totpProfile?.let { profile ->
+            org.nanokvm.mobile.ui.screens.TotpDialog(profile, viewModel::submitTotp, viewModel::cancelToProfiles)
+        }
+
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             snackbarHost = {
@@ -129,38 +145,54 @@ fun NanoKvmApp(
         ) { outerPadding ->
             Box(Modifier.fillMaxSize().padding(outerPadding)) {
                 when (val screen = state.screen) {
-                    AppScreen.Profiles -> ProfilesScreen(
-                        profiles = state.profiles,
-                        profileCatalogResolved = state.profileCatalogResolved,
-                        savedPasswordProfileIds = state.savedPasswordProfileIds,
-                        profileStorageIssue = state.profileStorageIssue,
-                        profileStorageBusy = state.profileStorageBusy,
-                        passwordEntryProfile = state.passwordEntryProfile,
-                        canSavePassword = credentialAuthenticator.canProtectPasswords,
-                        themeMode = state.themeMode,
-                        useDynamicColor = state.useDynamicColor,
-                        dynamicColorAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
-                        onThemeModeChange = viewModel::setThemeMode,
-                        onUseDynamicColorChange = viewModel::setUseDynamicColor,
-                        onAdd = viewModel::addProfile,
-                        onEdit = viewModel::editProfile,
-                        onPrepareConnection = viewModel::prepareConnection,
-                        onSubmitPassword = viewModel::submitPassword,
-                        onDismissPassword = viewModel::dismissPasswordEntry,
-                        onRemoveSavedCredential = viewModel::removeSavedCredential,
-                        onResetProfileStorage = viewModel::resetProfileStorage,
-                        onRetryProfileStorage = viewModel::retryProfileStorage,
-                    )
-                    is AppScreen.EditProfile -> ProfileEditorScreen(
-                        initial = screen.profile,
-                        isNew = screen.isNew,
-                        mutation = state.profileMutation,
-                        hasSavedPassword = screen.profile.id in state.savedPasswordProfileIds,
-                        onSave = viewModel::saveProfile,
-                        onDelete = if (screen.isNew) null else viewModel::deleteProfile,
-                        onRemoveSavedPassword = viewModel::removeSavedCredential,
-                        onForgetCertificate = viewModel::forgetProfileCertificate,
-                        onCancel = viewModel::cancelToProfiles,
+                    AppScreen.Profiles, is AppScreen.EditProfile -> ProfilesWorkspace(
+                        editing = screen is AppScreen.EditProfile,
+                        list = {
+                            ProfilesScreen(
+                                profiles = state.profiles,
+                                profileCatalogResolved = state.profileCatalogResolved,
+                                savedPasswordProfileIds = state.savedPasswordProfileIds,
+                                profileStorageIssue = state.profileStorageIssue,
+                                profileStorageBusy = state.profileStorageBusy,
+                                profileActionsEnabled = screen !is AppScreen.EditProfile,
+                                passwordEntryProfile = state.passwordEntryProfile,
+                                canSavePassword = credentialAuthenticator.canProtectPasswords,
+                                reconnectOnLaunch = state.reconnectOnLaunch,
+                                onReconnectOnLaunchChange = viewModel::setReconnectOnLaunch,
+                                quickZoomPercent = state.quickZoomPercent,
+                                onQuickZoomPercentChange = viewModel::setQuickZoomPercent,
+                                showPanBarInstructions = state.showPanBarInstructions,
+                                onShowPanBarInstructionsChange = viewModel::setShowPanBarInstructions,
+                                themeMode = state.themeMode,
+                                useDynamicColor = state.useDynamicColor,
+                                dynamicColorAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S,
+                                onThemeModeChange = viewModel::setThemeMode,
+                                onUseDynamicColorChange = viewModel::setUseDynamicColor,
+                                onAdd = viewModel::addProfile,
+                                onEdit = viewModel::editProfile,
+                                onPrepareConnection = viewModel::prepareConnection,
+                                onSubmitPassword = viewModel::submitPassword,
+                                onDismissPassword = viewModel::dismissPasswordEntry,
+                                onRemoveSavedCredential = viewModel::removeSavedCredential,
+                                onResetProfileStorage = viewModel::resetProfileStorage,
+                                onRetryProfileStorage = viewModel::retryProfileStorage,
+                            )
+                        },
+                        detail = {
+                            if (screen is AppScreen.EditProfile) {
+                                ProfileEditorScreen(
+                                    initial = screen.profile,
+                                    isNew = screen.isNew,
+                                    mutation = state.profileMutation,
+                                    hasSavedPassword = screen.profile.id in state.savedPasswordProfileIds,
+                                    onSave = viewModel::saveProfile,
+                                    onDelete = if (screen.isNew) null else viewModel::deleteProfile,
+                                    onRemoveSavedPassword = viewModel::removeSavedCredential,
+                                    onForgetCertificate = viewModel::forgetProfileCertificate,
+                                    onCancel = viewModel::cancelToProfiles,
+                                )
+                            }
+                        },
                     )
                     is AppScreen.Connecting -> ConnectingScreen(
                         profile = screen.profile,
@@ -183,7 +215,32 @@ fun NanoKvmApp(
                     is AppScreen.Console -> ConsoleScreen(
                         profile = screen.profile,
                         session = state.backendSession,
+                        skipMicrophoneConfirmation = state.skippedMicrophonePrompts.isNotEmpty() &&
+                            remember(screen.profile) { screen.profile.microphonePromptKey() } in state.skippedMicrophonePrompts,
+                        onSkipMicrophoneConfirmationChange = {
+                            viewModel.setSkipMicrophoneConfirmation(screen.profile, it)
+                        },
+                        desktopSettings = when {
+                            state.profileStorageIssue != null -> DesktopSettings(gestures = false)
+                            state.desktopSettings.isEmpty() -> DesktopSettings()
+                            else -> state.desktopSettings[remember(screen.profile) {
+                                screen.profile.microphonePromptKey()
+                            }] ?: DesktopSettings()
+                        },
+                        onDesktopSettingsChange = { viewModel.setDesktopSettings(screen.profile, it) },
+                        minimalModeShortcuts = when {
+                            state.profileStorageIssue != null -> MinimalModeShortcuts.Disabled
+                            state.minimalModeShortcuts.isEmpty() -> MinimalModeShortcuts.Default
+                            else -> state.minimalModeShortcuts[remember(screen.profile) {
+                                screen.profile.microphonePromptKey()
+                            }] ?: MinimalModeShortcuts.Default
+                        },
+                        onMinimalModeShortcutsChange = { viewModel.setMinimalModeShortcuts(screen.profile, it) },
                         scrollSensitivity = state.scrollSensitivity,
+                        quickZoomPercent = state.quickZoomPercent,
+                        onQuickZoomPercentChange = viewModel::setQuickZoomPercent,
+                        showPanBarInstructions = state.showPanBarInstructions,
+                        onShowPanBarInstructionsChange = viewModel::setShowPanBarInstructions,
                         input = viewModel.remoteInput,
                         videoSurface = viewModel.videoSurface,
                         features = viewModel.consoleFeatures,
@@ -192,7 +249,12 @@ fun NanoKvmApp(
                         pendingSharedPaste = state.pendingSharedPaste,
                         onSharedPasteConsumed = viewModel::consumeSharedPlainText,
                         sensitiveWorkGeneration = state.sensitiveWorkGeneration,
+                        readSensitiveWorkGeneration = { viewModel.state.value.sensitiveWorkGeneration },
                         onScrollSensitivityChange = viewModel::setScrollSensitivity,
+                        defaultKeyboardLayout = state.keyboardLayout,
+                        onKeyboardDefaultChange = viewModel::setKeyboardLayout,
+                        defaultTrackpad = state.trackpadDefault,
+                        onTrackpadDefaultChange = viewModel::setTrackpadDefault,
                         mjpegFrameDetectionEnabled = state.mjpegFrameDetectionEnabled,
                         onMjpegFrameDetectionEnabledChange =
                             viewModel::setMjpegFrameDetectionEnabled,
@@ -224,6 +286,53 @@ fun NanoKvmApp(
         ) {
             viewModel.cancelToProfiles()
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+@Composable
+internal fun ProfilesWorkspace(
+    editing: Boolean,
+    list: @Composable () -> Unit,
+    detail: @Composable () -> Unit,
+) {
+    val adaptiveInfo = currentWindowAdaptiveInfo()
+    val stateHolder = rememberSaveableStateHolder()
+    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        val showBoth = maxWidth >= 840.dp && maxHeight >= 480.dp
+        val directive = calculatePaneScaffoldDirective(adaptiveInfo).copy(
+            maxHorizontalPartitions = if (showBoth) 2 else 1,
+            defaultPanePreferredWidth = 360.dp,
+            horizontalPartitionSpacerSize = 1.dp,
+        )
+        ListDetailPaneScaffold(
+            directive = directive,
+            value = ThreePaneScaffoldValue(
+                primary = if (editing || showBoth) PaneAdaptedValue.Expanded else PaneAdaptedValue.Hidden,
+                secondary = if (!editing || showBoth) PaneAdaptedValue.Expanded else PaneAdaptedValue.Hidden,
+                tertiary = PaneAdaptedValue.Hidden,
+            ),
+            listPane = {
+                Box(Modifier.fillMaxSize().testTag("profiles-list-pane")) {
+                    stateHolder.SaveableStateProvider("profiles") { list() }
+                }
+            },
+            detailPane = {
+                Box(Modifier.fillMaxSize().testTag("profiles-detail-pane")) {
+                    if (editing) {
+                        detail()
+                    } else {
+                        Text(
+                            stringResource(R.string.profiles_detail_empty),
+                            modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
@@ -377,7 +486,7 @@ internal fun ConnectingScreen(
         verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CircularProgressIndicator()
+        ConnectionPulse(Modifier.testTag("initial-connection-pulse"))
         Text(
             stringResource(R.string.connecting_to_profile, profile.name),
             style = MaterialTheme.typography.titleMedium,
@@ -449,6 +558,14 @@ internal fun ConnectionIssueScreen(
                 Text(stringResource(R.string.connection_issue_edit_action))
             }
             null -> Unit
+        }
+        if (issue.canEdit && issue.primaryRecovery != ConnectionIssueRecovery.EditConnection) {
+            OutlinedButton(
+                onClick = onEditConnection,
+                modifier = Modifier.testTag("connection-issue-edit-action"),
+            ) {
+                Text(stringResource(R.string.connection_issue_edit_action))
+            }
         }
         TextButton(
             onClick = onBack,

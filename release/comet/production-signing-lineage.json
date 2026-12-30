@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "package": "org.cometkvm.mobile",
+  "keyAlias": "comet-device-test",
+  "signingCertificateSha256": "649643c659dbfcb0c1d31fecd1e986eed30840a6dcac54beb980f80ab6e566e0",
+  "firstProductionVersionName": "0.1.3",
+  "firstProductionVersionCode": 4,
+  "previousProduction": {
+    "versionName": "0.1.19",
+    "versionCode": 22,
+    "apkSha256": "130187f4cc2ad6ed73d450fa804eb07a0f776d504d0519f6ddcc01fb1b628cc9"
+  }
+}

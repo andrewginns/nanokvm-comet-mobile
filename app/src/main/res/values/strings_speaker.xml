@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="speaker_title">Host audio</string>
+    <string name="speaker_short">Sound</string>
+    <string name="speaker_start">Play host audio</string>
+    <string name="speaker_stop">Stop host audio</string>
+    <string name="speaker_cancel">Cancel host audio</string>
+    <string name="speaker_hint">Select GLKVM as the computer’s sound output. Your microphone stays separate.</string>
+    <string name="speaker_connecting">Connecting to Comet…</string>
+    <string name="speaker_waiting">Waiting for audio. Play a sound through GLKVM on the computer.</string>
+    <string name="speaker_playing">Receiving audio. Use your phone’s media volume.</string>
+    <string name="speaker_stopped">Host audio off</string>
+    <string name="speaker_connection_failed">Couldn’t receive audio from Comet. Check that Speaker works in the web console’s WebRTC mode, then close it and try again.</string>
+    <string name="speaker_timeout">The audio connection timed out. Check that WebRTC can reach Comet over your network or VPN.</string>
+    <string name="speaker_output_failed">Android couldn’t play host audio. Check your audio output and try again when no call is active.</string>
+</resources>

@@ -100,6 +100,12 @@ class KeyboardReportState {
     }
 
     @Synchronized
+    fun isPressed(key: HidUsage): Boolean = key in keys
+
+    @Synchronized
+    fun isIdle(): Boolean = modifiers.isEmpty() && keys.isEmpty()
+
+    @Synchronized
     fun press(key: HidUsage): HidKeyboardReport {
         require(key in keys || keys.size < HidKeyboardReport.MAX_KEYS) {
             "A boot keyboard report cannot hold more than six simultaneous keys"
@@ -254,6 +260,8 @@ object HidCharacterMapper {
     private val uk: Map<Char, HidKeystroke> = us.toMutableMap().apply {
         this['"'] = HidKeystroke(HidUsage.DIGIT_2, setOf(HidModifier.LEFT_SHIFT))
         this['@'] = HidKeystroke(HidUsage.APOSTROPHE, setOf(HidModifier.LEFT_SHIFT))
+        this['£'] = HidKeystroke(HidUsage.DIGIT_3, setOf(HidModifier.LEFT_SHIFT))
+        this['¬'] = HidKeystroke(HidUsage.GRAVE, setOf(HidModifier.LEFT_SHIFT))
         this['#'] = HidKeystroke(HidUsage.NON_US_HASH)
         this['~'] = HidKeystroke(HidUsage.NON_US_HASH, setOf(HidModifier.LEFT_SHIFT))
         this['\\'] = HidKeystroke(HidUsage.NON_US_BACKSLASH)

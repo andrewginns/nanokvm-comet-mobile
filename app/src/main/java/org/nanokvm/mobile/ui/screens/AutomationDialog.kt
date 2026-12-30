@@ -3,8 +3,11 @@ package org.nanokvm.mobile.ui.screens
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,6 +35,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -89,14 +94,18 @@ internal fun AutomationDialog(
         }
     }
 
+    var discardDraft by remember { mutableStateOf<(() -> Unit)?>(null) }
     fun dismiss() {
         localController?.close()
         onDismiss()
     }
+    fun requestDismiss() {
+        if (state.autostartDirty) discardDraft = ::dismiss else dismiss()
+    }
 
-    AlertDialog(
+    WorkspaceAlertDialog(
         modifier = Modifier.fillMaxWidth(),
-        onDismissRequest = ::dismiss,
+        onDismissRequest = ::requestDismiss,
         title = {
             Row(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -128,7 +137,7 @@ internal fun AutomationDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item(key = "tabs") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         FilterChip(
                             selected = state.tab == AutomationTab.HID,
                             onClick = { controller.selectTab(AutomationTab.HID) },
@@ -143,7 +152,7 @@ internal fun AutomationDialog(
                 }
                 if (state.loading) {
                     item(key = "loading") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             CircularProgressIndicator()
                             Text(stringResource(R.string.automation_loading))
                         }
@@ -191,7 +200,13 @@ internal fun AutomationDialog(
                             }
                         },
                         onEdit = { controller.editAutostart(it) },
-                        onCancelEdit = controller::cancelAutostartEdit,
+                        onCancelEdit = {
+                            if (state.autostartDirty) {
+                                discardDraft = controller::cancelAutostartEdit
+                            } else {
+                                controller.cancelAutostartEdit()
+                            }
+                        },
                         onReviewWrite = controller::reviewAutostartWrite,
                         onReviewDelete = controller::reviewAutostartDelete,
                     )
@@ -200,10 +215,19 @@ internal fun AutomationDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = ::dismiss) { Text(stringResource(R.string.automation_close)) }
+            TextButton(onClick = ::requestDismiss) { Text(stringResource(R.string.automation_close)) }
         },
     )
 
+    discardDraft?.let { discard ->
+        ConfirmScriptDiscardDialog(
+            onKeep = { discardDraft = null },
+            onDiscard = {
+                discardDraft = null
+                discard()
+            },
+        )
+    }
     state.pendingAction?.let { action ->
         AutomationConfirmationDialog(
             action = action,
@@ -291,7 +315,7 @@ private fun LazyListScope.hidAutomationContent(
         }
     }
     item(key = "hid-recorder-actions") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton(onClick = onClear, enabled = enabled && recordedKeys.isNotEmpty()) {
                 Text(stringResource(R.string.automation_clear))
             }
@@ -326,7 +350,7 @@ private fun LazyListScope.hidAutomationContent(
         }
     }
     item(key = "hid-leader-actions") {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             OutlinedButton(
                 onClick = { onSetLeader(recordedKeys.firstOrNull()?.wireCode) },
                 enabled = enabled && leaderKeyAvailable &&
@@ -364,7 +388,7 @@ private fun HidShortcutCard(
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 OutlinedButton(
                     onClick = { onReviewAction(shortcut, NanoKvmHidShortcutAction.RUN) },
                     enabled = enabled && shortcut.runnable,
@@ -466,8 +490,10 @@ private fun LazyListScope.autostartAutomationContent(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(onClick = onImport, enabled = enabled && importAvailable) {
-                    Text(stringResource(R.string.automation_import))
+                if (importAvailable) {
+                    OutlinedButton(onClick = onImport, enabled = enabled) {
+                        Text(stringResource(R.string.automation_import))
+                    }
                 }
                 Button(onClick = onReviewWrite, enabled = enabled && content.isNotEmpty()) {
                     Text(
@@ -524,7 +550,7 @@ private fun AutomationConfirmationDialog(
         modifier = Modifier.testTag("automation-confirmation"),
         onDismissRequest = { if (!operationInProgress) onCancel() },
         title = { Text(stringResource(R.string.automation_confirm_title)) },
-        text = { Text(message) },
+        text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
         confirmButton = {
             Button(
                 onClick = onConfirm,
@@ -536,6 +562,20 @@ private fun AutomationConfirmationDialog(
             TextButton(onClick = onCancel, enabled = !operationInProgress) {
                 Text(stringResource(R.string.automation_cancel))
             }
+        },
+    )
+}
+
+@Composable
+internal fun ConfirmScriptDiscardDialog(onKeep: () -> Unit, onDiscard: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onKeep,
+        title = { Text(stringResource(R.string.console_discard_script_draft)) },
+        confirmButton = {
+            TextButton(onClick = onDiscard) { Text(stringResource(R.string.console_discard_script_draft_action)) }
+        },
+        dismissButton = {
+            TextButton(onClick = onKeep) { Text(stringResource(R.string.common_cancel)) }
         },
     )
 }

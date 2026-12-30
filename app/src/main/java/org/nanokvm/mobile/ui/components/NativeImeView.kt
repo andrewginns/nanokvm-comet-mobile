@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.text.InputType
 import android.text.SpannableStringBuilder
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
@@ -34,11 +35,12 @@ import org.nanokvm.mobile.runtime.RemoteInputSink
 import org.nanokvm.mobile.runtime.RemoteKey
 import org.nanokvm.mobile.runtime.RemoteTextEditContext
 import org.nanokvm.mobile.runtime.RemoteTextEditResult
+import org.nanokvm.mobile.ui.input.ToolbarKeyTarget
 import java.util.concurrent.Executor
 import java.util.function.IntConsumer
 
 /** Android owns the editable; this view translates finished edits of its recent suffix into HID. */
-internal class NativeImeView(context: Context) : EditText(context) {
+internal class NativeImeView(context: Context) : EditText(context), ToolbarKeyTarget {
     var input: RemoteInputSink? = null
     var layout: KeyboardLayout = KeyboardLayout.Us
     var onRemoteKey: (RemoteKey, Boolean) -> Unit = { _, _ -> }
@@ -53,7 +55,8 @@ internal class NativeImeView(context: Context) : EditText(context) {
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var keepImeFocus = false
     private var connection: KeyboardConnection? = null
-    private var editContext = RemoteTextEditContext()
+    override var editContext = RemoteTextEditContext()
+        private set
     // Predicted text is guarded by editContext. A failed operation invalidates every dependent edit.
     private var submittedText = ""
     private var pendingEdits = 0
@@ -118,11 +121,16 @@ internal class NativeImeView(context: Context) : EditText(context) {
     }
 
     /** Toolbar keys must commit pending composition before their HID pair enters the same queue. */
-    fun sendToolbarKey(key: RemoteKey) {
+    override fun sendToolbarKey(key: RemoteKey, shifted: Boolean) {
         val token = editContext
         connection?.finishComposingText()
         if (!token.isValid || editContext !== token) return
-        sendSoftKey(key)
+        sendSoftKey(key, shifted = shifted)
+    }
+
+    /** The first Backspace already finished composition and retired the old editor. */
+    override fun repeatBackspace(token: RemoteTextEditContext) {
+        if (token === editContext && token.isValid) input?.tapKey(RemoteKey.Backspace, token)
     }
 
     private fun recoverText() {
@@ -167,6 +175,7 @@ internal class NativeImeView(context: Context) : EditText(context) {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.isSystem) return super.onKeyDown(keyCode, event)
         if (localEscape.onKeyEvent(event, interceptLocalEscape, onLocalEscape)) return true
         val key = remoteKeyForAndroidKeyCode(keyCode) ?: return super.onKeyDown(keyCode, event)
         if (event.repeatCount == 0) {
@@ -180,14 +189,15 @@ internal class NativeImeView(context: Context) : EditText(context) {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (event.isSystem) return super.onKeyUp(keyCode, event)
         if (localEscape.onKeyEvent(event, interceptLocalEscape, onLocalEscape)) return true
         val key = remoteKeyForAndroidKeyCode(keyCode) ?: return super.onKeyUp(keyCode, event)
         onRemoteKey(key, false)
         return true
     }
 
-    private fun sendSoftKey(key: RemoteKey, retire: Boolean = true) {
-        input?.tapKey(key, editContext)
+    private fun sendSoftKey(key: RemoteKey, retire: Boolean = true, shifted: Boolean = false) {
+        input?.tapKey(key, editContext, shifted)
         onSoftKeyConsumed()
         if (retire) retireEditor()
     }
@@ -372,7 +382,21 @@ internal class NativeImeView(context: Context) : EditText(context) {
             }
             if (!active) return false
             if (localEscape.onKeyEvent(event, interceptLocalEscape, onLocalEscape)) return true
-            val key = remoteKeyForAndroidKeyCode(event.keyCode) ?: return false
+            val key = remoteKeyForAndroidKeyCode(event.keyCode)
+            val isSoftwareKey = event.deviceId == KeyCharacterMap.VIRTUAL_KEYBOARD ||
+                event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0
+            val typedText = if (isSoftwareKey) {
+                // The IME encodes case on the printable event. A synthetic Shift/Caps Lock
+                // event should neither toggle the host's modifiers nor retire this connection.
+                when (key) {
+                    RemoteKey.Shift, RemoteKey.RightShift, RemoteKey.CapsLock ->
+                        return event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP
+                    else -> event.printableText()
+                }
+            } else {
+                null
+            }
+            if (key == null && typedText == null) return false
             if (key == RemoteKey.Backspace || key == RemoteKey.Delete) {
                 return when (event.action) {
                     KeyEvent.ACTION_DOWN -> if (key == RemoteKey.Delete && selectionStart == text.length && selectionEnd == text.length) {
@@ -390,7 +414,8 @@ internal class NativeImeView(context: Context) : EditText(context) {
                     if (!active) return false
                     if (event.repeatCount == 0) {
                         consumedKeyUps.add(event.keyCode)
-                        sendSoftKey(key)
+                        if (typedText != null) return commitText(typedText, 1)
+                        sendSoftKey(checkNotNull(key))
                     }
                     true
                 }
@@ -452,6 +477,16 @@ internal class NativeImeView(context: Context) : EditText(context) {
             super.closeConnection()
             batchDepth = 0
         }
+    }
+
+    private fun KeyEvent.printableText(): String? {
+        // The host can distinguish a keypad key from a key with the same printed character.
+        if (keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN) return null
+        if (!hasNoModifiers() && !hasModifiers(KeyEvent.META_SHIFT_ON)) return null
+        val codePoint = getUnicodeChar(KeyEvent.normalizeMetaState(metaState))
+        // Zero denotes a non-printing key. Dead-key values carry a flag outside the code point range.
+        if (codePoint == 0 || !Character.isValidCodePoint(codePoint) || Character.isISOControl(codePoint)) return null
+        return String(Character.toChars(codePoint))
     }
 
     private fun deleteKeyLocally(event: KeyEvent): Boolean = super.onKeyDown(event.keyCode, event)

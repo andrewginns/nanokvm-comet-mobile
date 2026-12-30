@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.nanokvm.mobile.data.HostProfile
 import org.nanokvm.protocol.NanoKvmServerCapabilities
+import org.nanokvm.protocol.KeyboardLayout as ProtocolKeyboardLayout
 
 /**
  * App-facing boundary for the NanoKVM protocol and decoder modules.
@@ -15,9 +16,22 @@ import org.nanokvm.protocol.NanoKvmServerCapabilities
  * than perform I/O on the main thread. Release events must never be coalesced away.
  */
 interface RemoteInputSink {
+    fun selectRelativePointer(relative: Boolean) = Unit
     fun moveAbsolute(x: Int, y: Int, buttons: Set<MouseButton> = emptySet())
     fun moveRelative(deltaX: Int, deltaY: Int, buttons: Set<MouseButton> = emptySet())
     fun mouseButton(button: MouseButton, pressed: Boolean)
+
+    /** Keep a direct press with its target, even when I/O is delayed behind another gesture. */
+    fun pressAbsolute(x: Int, y: Int, button: MouseButton) {
+        moveAbsolute(x, y)
+        mouseButton(button, true)
+    }
+
+    fun clickAbsolute(x: Int, y: Int, button: MouseButton) {
+        pressAbsolute(x, y, button)
+        mouseButton(button, false)
+    }
+
     fun scrollWheel(steps: Int)
     fun scrollHorizontal(steps: Int)
     /** Text is normalized/bounded/chunked; embedded line breaks use Shift+Enter. */
@@ -36,11 +50,16 @@ interface RemoteInputSink {
         context.invalidate()
         return RemoteTextEditResult.Rejected(RemoteTextEditRejection.Unavailable)
     }
-    /** A soft-key pair ordered after edits and canceled when their typing context failed. */
-    fun tapKey(key: RemoteKey, context: RemoteTextEditContext) {
+    /** A soft-key pair ordered after edits. Temporary Shift applies only to this stroke. */
+    fun tapKey(key: RemoteKey, context: RemoteTextEditContext, shifted: Boolean = false) {
         if (!context.isValid) return
-        key(key, true)
-        key(key, false)
+        if (shifted) key(RemoteKey.Shift, true)
+        try {
+            key(key, true)
+        } finally {
+            key(key, false)
+            if (shifted) key(RemoteKey.Shift, false)
+        }
     }
     fun key(key: RemoteKey, pressed: Boolean)
     /** Guard a physical down that follows pending text; its matching up remains a safety release. */
@@ -75,22 +94,30 @@ interface ConsoleCoreControls {
     fun reconnect()
     /** Stops only the currently active automatic/manual reconnect run. */
     fun cancelReconnect()
-    fun updateVideo(settings: VideoSettings)
-    /** Explicit, replay-free write for the app-local MJPEG frame-detection preference. */
-    fun setMjpegFrameDetectionEnabled(enabled: Boolean)
-    fun resetHid()
-    /** Dispatches a one-shot host control only to the exact destination the user approved. */
-    fun power(destination: ApprovedCoreDestination, action: PowerAction)
     /** Types destination-bound, explicitly approved phone text through HID. */
     fun pasteText(request: ApprovedPasteRequest)
     /** Cancels an in-progress paced clipboard operation after its current atomic key pair. */
     fun cancelPaste()
 }
 
+/** Optional controls for backends with appliance configuration and power support. */
+interface NanoKvmApplianceControls {
+    fun updateVideo(settings: VideoSettings)
+    /** Explicit, replay-free write for the app-local MJPEG frame-detection preference. */
+    fun setMjpegFrameDetectionEnabled(enabled: Boolean)
+    fun resetHid()
+    /** Dispatches a one-shot host control only to the exact destination the user approved. */
+    fun power(destination: ApprovedCoreDestination, action: PowerAction)
+    /** Updates app-local intent only; settings collection must not perform appliance I/O. */
+    fun setMjpegFrameDetectionPreference(enabled: Boolean)
+}
+
+enum class Phase3Surface { VirtualMedia, WakeOnLan }
+
 /** Commands owned by the virtual-media and Wake-on-LAN surface. */
 interface Phase3Controls {
     /** Opens/closes low-frequency Phase 3 polling; implementations must stop it in background. */
-    fun setPhase3SurfaceVisible(visible: Boolean)
+    fun setPhase3Surface(surface: Phase3Surface?)
     fun refreshPhase3()
     fun mountPhase3Image(
         destination: ApprovedPhase3Destination,
@@ -123,6 +150,7 @@ interface AdministrationControls {
     /** Opens/closes privileged administration loading; hidden/background surfaces perform no I/O. */
     fun setAdministrationSurfaceVisible(visible: Boolean)
     fun refreshAdministration()
+    fun refreshAdministrationUpdates()
     fun setAdministrationPreviewUpdates(
         destination: ApprovedAdministrationDestination,
         enabled: Boolean,
@@ -218,7 +246,7 @@ interface OperatorControls {
     fun uploadOperatorScript(
         destination: ApprovedOperatorDestination,
         request: OperatorScriptUploadRequest,
-    )
+    ): Boolean
     fun runOperatorScript(
         destination: ApprovedOperatorDestination,
         scriptId: Long,
@@ -294,6 +322,7 @@ internal interface NanoKvmPasswordChangeFeatureOwner {
  */
 class ConsoleFeatureBundle internal constructor(
     val core: ConsoleCoreControls,
+    val appliance: NanoKvmApplianceControls? = core as? NanoKvmApplianceControls,
     val phase3: Phase3Controls? = null,
     val administration: AdministrationControls? = null,
     val operator: OperatorControls? = null,
@@ -301,7 +330,41 @@ class ConsoleFeatureBundle internal constructor(
     internal val automation: NanoKvmAutomationFeatureOwner? = null,
     internal val offlineUpdate: NanoKvmOfflineUpdateFeatureOwner? = null,
     internal val passwordChange: NanoKvmPasswordChangeFeatureOwner? = null,
+    internal val microphone: MicrophoneControls? = null,
+    internal val desktop: DesktopControls? = null,
+    internal val speaker: SpeakerControls? = null,
 )
+
+internal enum class SpeakerState(val active: Boolean = false) {
+    Off, Connecting(true), Waiting(true), Playing(true), OutputFailed, ConnectionFailed, TimedOut,
+}
+
+internal interface SpeakerControls {
+    val state: StateFlow<SpeakerState>
+    fun start(destination: ApprovedCoreDestination)
+    fun stop()
+}
+
+internal sealed interface MicrophoneState {
+    data object Off : MicrophoneState
+    data object Checking : MicrophoneState
+    /** A fresh identity prevents a delayed Android result from starting a different attempt. */
+    class PermissionRequest : MicrophoneState
+    data object Connecting : MicrophoneState
+    class Live(val meter: MicrophoneMeter, val minimal: Boolean = false) : MicrophoneState
+    enum class Failure : MicrophoneState {
+        UsbDisabled, UsbApplying, UsbUnavailable, PermissionDenied, Capture, Connection, TimedOut,
+    }
+}
+
+internal interface MicrophoneControls {
+    val state: StateFlow<MicrophoneState>
+    fun start(destination: ApprovedCoreDestination, minimal: MinimalModeShortcuts? = null)
+    fun enterMinimal(destination: ApprovedCoreDestination, shortcuts: MinimalModeShortcuts)
+    fun exitMinimal(live: MicrophoneState.Live, stopSharing: Boolean)
+    fun permissionResult(request: MicrophoneState.PermissionRequest, granted: Boolean)
+    fun stop()
+}
 
 /** Exact authenticated destination shown in the final core host-control confirmation. */
 data class ApprovedCoreDestination(
@@ -413,7 +476,10 @@ sealed interface PicoClawMessageContent {
     }
 }
 
-class PicoClawMessageUiState(val content: PicoClawMessageContent) {
+class PicoClawMessageUiState(
+    val content: PicoClawMessageContent,
+    internal val assistantMessageId: String? = null,
+) {
     val role: PicoClawMessageRole
         get() = content.role
 
@@ -893,6 +959,8 @@ data class AdministrationUiState(
     val operationInProgress: Boolean = false,
     val account: AdministrationAccountUiState? = null,
     val updates: AdministrationUpdateUiState? = null,
+    val updatesLoading: Boolean = false,
+    val updatesUnavailable: Boolean = false,
     val oled: AdministrationOledUiState? = null,
     val sshEnabled: Boolean? = null,
     val hostname: String? = null,
@@ -1048,10 +1116,7 @@ interface ConsoleBackend :
 
     suspend fun connect(request: ConnectRequest): ConnectOutcome
     suspend fun disconnect()
-    fun setForeground(isForeground: Boolean)
-
-    /** Updates app-local intent only; settings collection must not perform appliance I/O. */
-    fun setMjpegFrameDetectionPreference(enabled: Boolean)
+    fun setForeground(isForeground: Boolean, abandonConnection: Boolean = false)
 
     /** Releases transports and worker threads owned by the backend. */
     override fun close() {
@@ -1069,8 +1134,12 @@ data class ConnectRequest(
     /** Mutable so the owner can erase the plaintext buffer after authentication is terminal. */
     val password: CharArray,
     val acceptedCertificateSha256: String? = profile.trustedCertificateSha256,
+    val totp: CharArray = charArrayOf(),
 ) {
+    override fun toString() = "ConnectRequest(credentials=<redacted>)"
+
     fun clearPassword() {
+        totp.fill('\u0000')
         password.fill('\u0000')
     }
 }
@@ -1111,6 +1180,13 @@ data class CertificateDetails(
     val metadataTruncated: Boolean = true,
 )
 
+data class ConsoleConnectionTiming(
+    val backendTrustMillis: Long,
+    val loginMillis: Long,
+    val capabilityReadsMillis: Long,
+    val inputConnectMillis: Long,
+)
+
 data class BackendSession(
     val connection: ConnectionState = ConnectionState.Disconnected,
     /** Changes for each authenticated/reconnected control session to invalidate stale approvals. */
@@ -1118,15 +1194,20 @@ data class BackendSession(
     val remoteWidth: Int = 1920,
     val remoteHeight: Int = 1080,
     val streamLabel: VideoStreamDescriptor = VideoStreamDescriptor.DirectH264,
+    val lastVideoFallback: ConsoleMessage.VideoFallback? = null,
     val videoSettings: VideoSettings = VideoSettings(),
     val supportsManualResolution: Boolean = true,
     /** Recreates the TextureView/BufferQueue when producer APIs or codecs must be switched. */
     val videoSurfaceGeneration: Long = 0,
     val framesPerSecond: Int? = null,
     val roundTripMs: Int? = null,
-    /** Cumulative diagnostics for this authenticated connection; never drawn over video. */
+    val connectionTiming: ConsoleConnectionTiming? = null,
+    val videoFirstFrameMillis: Long? = null,
+    /** Cumulative diagnostics for the current video session; never drawn over video. */
     val droppedFrames: Long = 0L,
+    val droppedBeforeFirstFrame: Long = 0L,
     val videoStallEvents: Long = 0L,
+    val mjpegStartupTimeouts: Long = 0L,
     val deviceStatus: NanoKvmDeviceStatus = NanoKvmDeviceStatus(),
     val capabilities: NanoKvmServerCapabilities? = null,
     val phase3: Phase3FeatureUiState = Phase3FeatureUiState(),
@@ -1136,9 +1217,6 @@ data class BackendSession(
     val status: ConsoleMessage.Status? = null,
     /** Latest user-action feedback, isolated from unrelated video/status callbacks. */
     val lastActionFeedback: SequencedConsoleActionFeedback? = null,
-    val reconnectAttempt: Int? = null,
-    val reconnectMaximumAttempts: Int? = null,
-    val nextReconnectDelayMillis: Long? = null,
     /** Monotonically changes whenever all HID state is released, so UI latches can resynchronize. */
     val inputReleaseGeneration: Long = 0,
 )
@@ -1164,7 +1242,14 @@ internal fun BackendSession.recordDroppedFrames(count: Int): BackendSession {
     } else {
         droppedFrames + increment
     }
-    return copy(droppedFrames = updated)
+    return copy(
+        droppedFrames = updated,
+        droppedBeforeFirstFrame = if (videoFirstFrameMillis == null) {
+            droppedBeforeFirstFrame + minOf(increment, Long.MAX_VALUE - droppedBeforeFirstFrame)
+        } else {
+            droppedBeforeFirstFrame
+        },
+    )
 }
 
 internal fun BackendSession.recordVideoStall(): BackendSession = copy(
@@ -1229,6 +1314,11 @@ val ConnectionState.isSessionUsable: Boolean
 
 enum class MouseButton { Left, Right, Middle, Back, Forward }
 enum class KeyboardLayout { Us, Uk }
+
+internal fun KeyboardLayout.toProtocolLayout(): ProtocolKeyboardLayout = when (this) {
+    KeyboardLayout.Us -> ProtocolKeyboardLayout.US
+    KeyboardLayout.Uk -> ProtocolKeyboardLayout.UK
+}
 
 enum class RemoteKey {
     A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,

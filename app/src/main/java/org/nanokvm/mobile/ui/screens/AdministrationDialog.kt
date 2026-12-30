@@ -165,7 +165,7 @@ internal fun AdministrationDialog(
 
     val controlsEnabled = state.available && !state.loading && !state.operationInProgress &&
         !passwordChangeInProgress
-    AlertDialog(
+    WorkspaceAlertDialog(
         modifier = Modifier.fillMaxWidth(),
         onDismissRequest = onDismiss,
         title = {
@@ -240,10 +240,23 @@ internal fun AdministrationDialog(
                 }
 
                 AdministrationSection(stringResource(R.string.console_admin_software)) {
-                    val updates = state.updates
-                    if (updates == null) {
+                    OutlinedButton(
+                        onClick = controls::refreshAdministrationUpdates,
+                        enabled = controlsEnabled && !state.updatesLoading,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (state.updatesLoading) R.string.console_admin_checking_updates
+                                else R.string.console_admin_check_updates,
+                            ),
+                        )
+                    }
+                    if (state.updatesUnavailable) {
                         AdministrationUnavailable()
-                    } else {
+                    }
+                    val updates = state.updates
+                    if (updates != null) {
                         Text(
                             stringResource(
                                 R.string.console_admin_version_current,
@@ -977,7 +990,7 @@ private fun ConfirmAdministrationActionDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.console_admin_confirm_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     stringResource(
                         R.string.console_admin_confirm_destination,
