@@ -1,10 +1,13 @@
 # GitHub APK release checklist
 
-Run the checks for the product being released and keep the results with its GitHub release. Use the scripts and target metadata at the source tag. [Per-product distribution guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.21/docs/DISTRIBUTION.md)
+Use the [APK workflow](APK_WORKFLOW.md) for test drafts. For publication,
+review each app against its own public predecessor and retain the results.
+Reuse completed checks for the exact signed candidate.
 
 ## Release identity
 
-- [ ] `versionName` and `versionCode` are higher than the previous published APK for this product.
+- [ ] `versionName` and `versionCode` advance past this product's public APK
+  and any superseded test builds.
 - [ ] `CHANGELOG.md` and the release notes describe user-visible changes,
   compatibility, privacy/security effects, and known limitations.
 - [ ] The worktree is clean and the source is frozen under the recorded release
@@ -14,7 +17,7 @@ Run the checks for the product being released and keep the results with its GitH
 
 ## Build and review
 
-- [ ] The full strict local gate in [Testing](TESTING.md) passes with JDK 21.
+- [ ] The guarded evidence build passed the strict checks with JDK 21.
 - [ ] Dependency changes have reviewed verification metadata, inventory,
   licences, source locations, and vulnerability dispositions.
 - [ ] The product's `-runtime-sources.json` manifest maps every resolved external
@@ -31,10 +34,13 @@ Run the checks for the product being released and keep the results with its GitH
 
 - [ ] The signed candidate installs as an update over the latest public APK
   without clearing profiles, pins, or protected credentials.
-- [ ] A representative physical Android phone runs connection, certificate
-  review, login, first frame, keyboard/pointer input, foreground recovery, and
-  reconnect against the targeted appliance.
-- [ ] Exercise NanoKVM Direct H.264, MJPEG and applicable WebRTC paths, or Comet Direct H.264 and optional two-factor sign-in, as appropriate. Record the model and firmware or application version.
+- [ ] Record the exact APK tested on the owner's phone, normally Comet.
+  For routine shared changes, record NanoKVM's automated results and any
+  missing hardware coverage. A second owner pass is optional.
+- [ ] Exercise affected connection, trust, login, first frame, input, recovery
+  and reconnect paths. Include Comet two-factor sign-in, Direct H.264,
+  NanoKVM MJPEG and WebRTC as applicable. Record the model and firmware
+  or application version. Resolve product-specific blockers before shipping.
 - [ ] For Comet microphone changes, run the [microphone device test](COMET_CONSOLE_PLAN.md#microphone-device-test) with the signed, optimized APK. Starting audio exercises native WebRTC callbacks that a debug build can retain even when R8 removes them in a release build.
 - [ ] Changed features pass their applicable cases in
   [the appliance test plan](APPLIANCE_TEST_PLAN.md). Destructive cases use a

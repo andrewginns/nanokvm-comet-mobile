@@ -1,6 +1,37 @@
-# NanoKVM Mobile repository instructions
+# Comet Mobile and NanoKVM Mobile
 
-## Development APK signing and update compatibility
+**Test on Comet. Publish both apps.** Comet is the primary platform.
+Implement shared behavior once and preserve NanoKVM's smaller feature set.
+Check flavor-specific resources and capabilities before describing changes.
+
+## What the user means
+
+| Request | Default action |
+| --- | --- |
+| Make a change | Implement and run focused checks. Keep it local unless delivery was requested. |
+| Build a test APK | Build one production-signed **Comet** update. For GitHub delivery, stage an unpublished draft and return the verified direct download first. |
+| Adjust it after a test | Continue the GitHub test cycle. For changed bytes, give Comet a fresh version, code and draft. Defer NanoKVM packaging. |
+| Works great | Record a pass for the identified test APK, normally Comet. Leave it in draft unless publication was requested or already authorized on success. |
+| Publish the release | Promote the exact tested Comet APK. Ship NanoKVM from the same reviewed changes. Verify both releases without asking the user to choose again. |
+
+Explicit targets and local-only requests override these defaults. For routine
+shared changes one Comet phone pass suffices. Report actual checks and gaps
+for each app. Never infer a NanoKVM hardware pass.
+
+## Before app changes or APK delivery
+
+- Use `andrewginns/nanokvm-comet-mobile` even if an older release guide
+  names the former NanoKVM-only repository. Check the active handoff and both
+  products' release tags first. This checkout and `main` can lag the shared
+  source. Work in a clean worktree with both `release/targets/*.properties`
+  files. Preserve unrelated edits and frozen candidates.
+- Follow the [APK workflow](docs/APK_WORKFLOW.md) for source selection, test
+  scope, emulator recovery, signing, draft handoff and publication. Run the
+  guarded build once per new signed candidate. Use `-FastLocal` on this
+  trusted workstation with cached dependencies. Avoid duplicate suites and
+  timing UI tests against a busy release build.
+
+## NanoKVM development APKs only when explicitly requested
 
 - Never hand off an APK built with Gradle's ambient JVM-home debug keystore.
   Sandboxed builds can silently select a different identity from Android Studio

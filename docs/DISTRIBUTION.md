@@ -1,6 +1,9 @@
 # Publishing a signed GitHub APK
 
-NanoKVM Mobile and Comet Mobile each distribute a signed APK through this repository's GitHub Releases. NanoKVM uses `vX.Y.Z` tags. Comet uses `comet-vX.Y.Z` and publishes with `--latest=false`. Select the product's source tag, signing lineage and preceding APK for each update. The instructions below describe the NanoKVM lineage. Use the tagged per-product guide for both releases. [Shared distribution guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.21/docs/DISTRIBUTION.md)
+Start with the [APK workflow](APK_WORKFLOW.md). For a phone test, stage the
+production-signed Comet APK and checksum in an unpublished GitHub draft.
+On approval, publish the exact tested APK and prepare the corresponding
+NanoKVM release. Each app has its own version, tag, key and predecessor.
 
 ## Choose the product
 
@@ -49,12 +52,13 @@ DPAPI protects the saved password on disk. Processes running as the same Windows
    different bytes.
 2. Update the changelog, dependency inventory, privacy/security documents, and
    third-party notices when affected.
-3. Run the strict build and applicable device/appliance checks in
-   [Testing](TESTING.md) and [the release checklist](RELEASE_CHECKLIST.md).
-4. Commit the public signing-lineage record, freeze a clean source commit, and
-   create an annotated or signed release tag.
+3. Run focused checks for affected behavior as described in [Testing](TESTING.md).
+4. Commit the public signing-lineage record, freeze a clean source commit and
+   create a local annotated or signed release tag. Run the guarded build once
+   from this tag. Complete [the release checklist](RELEASE_CHECKLIST.md)
+   before publication.
 
-For every release after v0.3.6, the lineage record's `previousProduction` entry
+For each update, the lineage record's `previousProduction` entry
 must identify the exact preceding public version name/code and APK SHA-256. The
 signing helper compares that record with the supplied preceding APK before it
 uses the private key.
@@ -62,10 +66,12 @@ uses the private key.
 ## Build evidence and sign
 
 Run the guarded PowerShell helpers from the frozen tag with JDK 21 and Android
-Build Tools 36.0.0. Substitute the actual paths and tag:
+Build Tools 36.0.0. Use the [fast local option](APK_WORKFLOW.md#faster-repeat-builds)
+for routine builds on the trusted workstation. Pass the same explicit target
+to both helpers. The example below shows the NanoKVM paths.
 
 ```powershell
-.\scripts\write-unsigned-release-evidence.ps1 `
+.\scripts\write-unsigned-release-evidence.ps1 -Target nano `
     -SourceTag 'vX.Y.Z' `
     -JavaPath 'C:\path\to\jdk-21\bin\java.exe' `
     -BuildToolsPath 'C:\path\to\Android\Sdk\build-tools\36.0.0'
@@ -79,9 +85,9 @@ lint results, manifest, dependency graph, canonical SBOM, profiles, and R8
 outputs. Then sign only those reviewed bytes:
 
 ```powershell
-.\scripts\sign-production-apk.ps1 `
+.\scripts\sign-production-apk.ps1 -Target nano `
     -SourceTag 'vX.Y.Z' `
-    -UnsignedEvidencePath '.\dist\NanoKVM-Mobile-X.Y.Z-vNN-unsigned-evidence.json' `
+    -UnsignedEvidencePath '.\dist\nano\X.Y.Z\NanoKVM-Mobile-X.Y.Z-vNN-unsigned-evidence.json' `
     -ExpectedEvidenceSha256 '<reviewed-evidence-sha256>' `
     -JavaPath 'C:\path\to\jdk-21\bin\java.exe' `
     -BuildToolsPath 'C:\path\to\Android\Sdk\build-tools\36.0.0' `

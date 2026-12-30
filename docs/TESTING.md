@@ -6,20 +6,22 @@ not refresh `gradle/verification-metadata.xml` as a side effect of testing.
 
 ## Product builds
 
-Check out the release tag for the app under test. In the shared source, `./gradlew verifyDeviceBuilds` builds and tests both products. Record the app, appliance model, firmware and Android version for device results. [Tagged testing guide](https://github.com/andrewginns/nanokvm-comet-mobile/blob/v0.3.21/docs/TESTING.md) · [Comet console coverage](https://github.com/andrewginns/nanokvm-comet-mobile/blob/comet-v0.1.3/docs/COMET_CONSOLE_PLAN.md)
+Choose [focused checks](APK_WORKFLOW.md#choose-checks-by-change) for the
+affected behavior. Use one healthy emulator for relevant interactions.
+Record the app, appliance model, firmware and Android version for device results.
+See [Comet console coverage](COMET_CONSOLE_PLAN.md).
 
-## NanoKVM local build gate
+For an independent two-app review, `./gradlew --dependency-verification=strict verifyDeviceBuilds`
+builds and tests both products. Skip this extra run around a candidate build.
 
-Before requesting review, run:
+## Candidate build
 
-```powershell
-.\gradlew.bat --no-problems-report --no-configuration-cache --dependency-verification=strict test lintRelease assembleRelease bundleRelease assembleBenchmark :app:verifyReleaseProfiles :macrobenchmark:assembleBenchmark :app:verifyReproducibleSbomMetadata
-```
-
-The metadata tasks deliberately disable Gradle's configuration cache for this
-gate. It runs JVM tests and release lint, builds the unsigned release APK/AAB
-and benchmark targets, verifies packaged Baseline Profiles, and creates the
-canonical CycloneDX SBOM. Important outputs include:
+Use the [guarded evidence helper](APK_WORKFLOW.md#faster-repeat-builds) once
+per target from the frozen source. It runs the protocol, video and selected
+app JVM tests and release lint. It also builds the release APK, bundle and
+benchmark targets, verifies packaged profiles, retains the dependency graph
+and checks the canonical CycloneDX SBOM. Configuration caching stays off for
+the metadata tasks. Connected tests are separate.
 
 Release evidence treats only `AndroidGradlePluginVersion`, `GradleDependency`,
 and `NewerVersionAvailable` warnings as non-blocking dependency-freshness
@@ -28,28 +30,26 @@ so dependency updates can be reviewed separately without expanding a focused
 runtime release. Every other lint finding, including any error or warning under
 another ID, remains blocking.
 
-- `app/build/outputs/apk/release/app-release-unsigned.apk`;
-- `app/build/outputs/bundle/release/app-release.aab`;
-- `app/build/outputs/apk/benchmark/app-benchmark.apk`;
-- `app/build/reports/cyclonedx/nanokvm-mobile.cdx.json`; and
-- `app/build/outputs/mapping/release/`.
-
-These are local engineering artifacts. They are not production-signed APKs and
-must not be uploaded as a public release.
+With explicit `-Target comet` or `-Target nano`, the helper retains private
+evidence under `dist/<target>/<version>/`. Only the reviewed production-signed
+APK is suitable for a GitHub draft or public release.
 
 For a fast source-build check, use the debug command in the
 [README](../README.md#build-from-source).
 
 ## Android tests
 
-With a booted emulator or USB device:
+Select the affected methods and one disposable emulator. The examples here
+use Comet. For NanoKVM, use the corresponding Nano tasks and the package
+`org.nanokvm.mobile`. The viewport regression class runs as follows.
 
 ```powershell
-.\gradlew.bat --no-problems-report --dependency-verification=strict :app:connectedDebugAndroidTest :video:connectedDebugAndroidTest
+.\gradlew.bat --no-problems-report --dependency-verification=strict '-Pandroid.testInstrumentationRunnerArguments.class=org.nanokvm.mobile.RemoteViewportAccessibilityInstrumentedTest' :app:connectedCometDebugAndroidTest
 ```
 
-The video test creates a native WebRTC peer and catches native-library or
-process-abort regressions. It does not prove an appliance video session.
+For media changes, `:video:connectedDebugAndroidTest` creates a native
+WebRTC peer and catches native-library or process-abort regressions. Record
+live video coverage separately.
 
 ### Screenshots and assistant capture
 
@@ -57,7 +57,7 @@ Run the system screenshot regression against the non-debug benchmark app on a
 disposable emulator. The test clears the target app's data before starting:
 
 ```powershell
-.\gradlew.bat --no-problems-report --dependency-verification=strict '-Pandroid.testInstrumentationRunnerArguments.class=org.nanokvm.mobile.macrobenchmark.ScreenCaptureInstrumentedTest' :macrobenchmark:connectedBenchmarkAndroidTest
+.\gradlew.bat --no-problems-report --dependency-verification=strict '-Pandroid.testInstrumentationRunnerArguments.class=org.nanokvm.mobile.macrobenchmark.ScreenCaptureInstrumentedTest' :macrobenchmark:connectedCometBenchmarkAndroidTest
 ```
 
 `ScreenCaptureInstrumentedTest` checks visible app pixels in real system
@@ -95,17 +95,17 @@ and its entrance animation, but never creates an `InputConnection` or calls
 The separate stale-connection test deliberately creates a fresh connection and
 must not be treated as proof that Android renews its connection after reopening.
 
-For on-screen keyboard QA, install the debug app and Android test APK on that
+For on-screen keyboard QA, install the Comet debug and test APKs on that
 emulator, then run this opt-in live fixture with its explicit serial:
 
 ```powershell
-adb -s emulator-5554 shell am instrument -w -e class 'org.nanokvm.mobile.NativeKeyboardInstrumentedTest#standardEditorKeepsSuggestionsAndVoiceInputAvailable' -e nativeImeLiveMs 180000 org.nanokvm.mobile.test/androidx.test.runner.AndroidJUnitRunner
+adb -s emulator-5554 shell am instrument -w -e class 'org.nanokvm.mobile.NativeKeyboardInstrumentedTest#standardEditorKeepsSuggestionsAndVoiceInputAvailable' -e nativeImeLiveMs 180000 org.cometkvm.mobile.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 The fixture stays responsive for up to five minutes and publishes a test-only
 all-window accessibility tree to `cache/native-ime-windows.xml` in the app's
 private storage. Read it using
-`adb -s emulator-5554 shell run-as org.nanokvm.mobile cat cache/native-ime-windows.xml`.
+`adb -s emulator-5554 shell run-as org.cometkvm.mobile cat cache/native-ime-windows.xml`.
 Its root attributes contain the recording
 sink's host text, native editor text/selection and remaining live time. Use key
 and suggestion bounds from the IME window to tap the real keyboard; injected
@@ -116,10 +116,10 @@ This instrumentation helper is absent from release builds. See the
 [keyboard repair plan and results](SAMSUNG_KEYBOARD_FIX_PLAN.md) for the captured
 baseline and device coverage.
 
-Choose Android versions based on the change. At minimum, exercise the oldest
-supported behavior affected by the change and the current target API. A public
-APK also needs a representative physical phone; an emulator does not prove
-hardware input, Keystore, decoder, thermal, or OEM behavior.
+Use one representative API for routine UI feedback. For release coverage,
+exercise the oldest supported behavior affected by the change and the current
+target API. Record phone coverage separately for each app. An emulator cannot
+establish hardware input, Keystore, decoder, thermal or OEM behavior.
 
 ## Baseline Profiles and performance
 
@@ -133,14 +133,14 @@ catalog journeys change:
 With an API 36+ benchmark device:
 
 ```powershell
-.\gradlew.bat --no-problems-report --dependency-verification=strict -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark :macrobenchmark:connectedBenchmarkAndroidTest
+.\gradlew.bat --no-problems-report --dependency-verification=strict -Pandroid.testInstrumentationRunnerArguments.androidx.benchmark.enabledRules=Macrobenchmark :macrobenchmark:connectedCometBenchmarkAndroidTest
 ```
 
 Run the focused process-death/profile-draft regression when startup, profile
 generation, or saved-state behavior changes:
 
 ```powershell
-.\gradlew.bat --no-problems-report --dependency-verification=strict '-Pandroid.testInstrumentationRunnerArguments.class=org.nanokvm.mobile.macrobenchmark.ProcessRestartInstrumentedTest' :macrobenchmark:connectedBenchmarkAndroidTest
+.\gradlew.bat --no-problems-report --dependency-verification=strict '-Pandroid.testInstrumentationRunnerArguments.class=org.nanokvm.mobile.macrobenchmark.ProcessRestartInstrumentedTest' :macrobenchmark:connectedCometBenchmarkAndroidTest
 ```
 
 `ConsoleBenchmark` opens a synthetic console and exercises zoom and the
@@ -159,9 +159,9 @@ reproducibility.
 
 ## Real NanoKVM checks
 
-For ordinary changes, run the relevant safe cases in
-[APPLIANCE_TEST_PLAN.md](APPLIANCE_TEST_PLAN.md). A public APK should cover on a
-real NanoKVM:
+For NanoKVM-specific changes, run the applicable safe cases in
+[APPLIANCE_TEST_PLAN.md](APPLIANCE_TEST_PLAN.md). Record the following checks
+on real hardware when relevant.
 
 - certificate review or saved-pin validation, login, and first video frame;
 - H.264 and MJPEG, plus WebRTC when selected or affected;
