@@ -17,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.nanokvm.mobile.ui.screens.HostClipboard
 import org.nanokvm.protocol.AbsoluteMouseReport
 import org.nanokvm.protocol.HidKeyboardReport
 import org.nanokvm.protocol.HidModifier
@@ -32,6 +33,24 @@ import org.nanokvm.video.NanoKvmVideoTransport
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RemoteTextEditBackendTest {
+
+    @Test
+    fun clipboardShortcutsReleaseControlBetweenCommands() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        try {
+            val desktop = fixture.bindDesktop()
+            for (action in listOf(HostClipboard.Copy, HostClipboard.Paste)) {
+                assertTrue(desktop.send(fixture.target, action.request, KeyboardLayout.Us))
+                advanceUntilIdle()
+            }
+            fixture.assertPair(0, HidUsage.C, HidModifier.LEFT_CONTROL)
+            fixture.assertPair(1, HidUsage.V, HidModifier.LEFT_CONTROL)
+            assertEquals(4, fixture.socket.frames.size)
+        } finally {
+            fixture.close()
+        }
+    }
+
     @Test
     fun `mixed case replacement sends shifted letters before the following Enter`() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))

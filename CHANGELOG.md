@@ -9,6 +9,12 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### NanoKVM Mobile 0.3.33 (43) and Comet Mobile 0.1.19 (22)
+
+- Swipe up on the clipboard button for Ctrl+C or hold for Ctrl+V. The hint and vibration indicate which shortcut will fire on release. Slide back down after a swipe or move away after a hold to cancel.
+- Both shortcuts are also available in Controls. They act on the host without reading the phone clipboard. In a terminal, Ctrl+C can interrupt a running command.
+- Tap still previews phone text for typing. During typing the button only stops the transfer.
+
 ### Comet Mobile 0.1.18 (21)
 
 - Turn on **Controls → Host audio** to hear the computer’s HDMI output on Android. Select **GLKVM** as the computer’s sound output. Wider toolbars also have a speaker button.

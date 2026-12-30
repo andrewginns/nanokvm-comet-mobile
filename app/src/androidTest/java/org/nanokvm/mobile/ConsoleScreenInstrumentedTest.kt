@@ -119,6 +119,8 @@ import org.nanokvm.mobile.runtime.ConsoleBackend
 import org.nanokvm.mobile.runtime.NanoKvmApplianceControls
 import org.nanokvm.mobile.runtime.ConsoleFeatureBundle
 import org.nanokvm.mobile.runtime.ConsoleMessage
+import org.nanokvm.mobile.runtime.DesktopControls
+import org.nanokvm.mobile.runtime.DesktopRequest
 import org.nanokvm.mobile.runtime.withActionFeedback
 import org.nanokvm.mobile.runtime.KeyboardLayout
 import org.nanokvm.mobile.runtime.MicrophoneControls
@@ -645,6 +647,34 @@ class ConsoleScreenInstrumentedTest {
         }
         composeRule.runOnIdle {
             assertTrue("View actions must not type into the remote", backend.committedText.isEmpty())
+        }
+    }
+
+    @Test
+    fun hostClipboardGesturesAndControlsNeverReadPhoneText() {
+        val sent = mutableListOf<String>()
+        val desktop = DesktopControls { _, request, _ ->
+            sent.add((request as DesktopRequest.Keys).sequence.label)
+        }
+        renderConsole(
+            features = ConsoleFeatureBundle(core = backend, desktop = desktop),
+            clipboardGateway = ClipboardGateway { error("Unexpected phone clipboard access") },
+        )
+        val button = composeRule.onNodeWithTag("console-clipboard-action")
+        button.performTouchInput {
+            down(center)
+            moveBy(Offset(0f, -height.toFloat()))
+            up()
+        }
+        button.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(1100)
+        button.performTouchInput { up() }
+        for (label in listOf("Host copy · Ctrl+C", "Host paste · Ctrl+V")) {
+            composeRule.onNodeWithTag("console-controls-action").performClick()
+            composeRule.onNodeWithText(label).performScrollTo().performClick()
+        }
+        composeRule.runOnIdle {
+            assertEquals(listOf("Ctrl+C", "Ctrl+V", "Ctrl+C", "Ctrl+V"), sent)
         }
     }
 

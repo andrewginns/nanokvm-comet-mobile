@@ -99,6 +99,12 @@ The keys stay visible when you hide the pan bar. They pause while the app types 
 
 Opening the keyboard keeps your zoom level. Tap **Fit** to see the whole picture above the keyboard. Double-tap the dotted pan bar to zoom in. Double-tap again to fit the whole picture. Adjust **Double-tap zoom** in Settings or the console controls.
 
+### Copy and paste on the host
+
+Swipe up on the clipboard button for **Ctrl+C** or hold it for **Ctrl+V**. When the shortcut appears, lift your finger to send it. To cancel, slide back to the button after a swipe or drag away after a hold. You can also choose **Host copy** or **Host paste** in Controls.
+
+These shortcuts act in the focused host app. They do not transfer text between devices. In a terminal, Ctrl+C may interrupt the current command. To type text from your phone, tap the clipboard button and review the preview. While typing is in progress, the button becomes **Stop**.
+
 ### When the keyboard can’t type a character
 
 The clipboard editor checks the entire draft against the selected US or UK keyboard. You can edit the first unsupported character at the position shown. For a copied file reference, keeping just the path may be enough.

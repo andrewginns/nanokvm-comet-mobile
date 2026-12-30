@@ -7,10 +7,23 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
+import org.nanokvm.mobile.ui.screens.HostClipboard
 import org.nanokvm.protocol.CometHid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CometDesktopInputTest {
+
+    @Test fun clipboardShortcutsReleaseControlBetweenCommands() = runTest {
+        val sent = mutableListOf<String>()
+        val input = CometInput(this, Any(), { sent.add(it.hex()) }, {}, { throw it }, {}, {})
+        for (action in listOf(HostClipboard.Copy, HostClipboard.Paste)) {
+            assertTrue(input.sendDesktop(action.request, KeyboardLayout.Us))
+            advanceUntilIdle()
+        }
+        assertEquals(chord("ControlLeft", "KeyC") + chord("ControlLeft", "KeyV"), sent)
+        input.retire()
+    }
+
     private val windows = DesktopLauncher.WindowsSearch
     private fun chord(vararg codes: String) =
         codes.map { CometHid.key(it, true).hex() } + codes.reversed().map { CometHid.key(it, false).hex() }

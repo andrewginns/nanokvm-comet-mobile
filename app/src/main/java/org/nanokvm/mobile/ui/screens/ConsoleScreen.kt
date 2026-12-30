@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.LinkOff
@@ -825,6 +826,10 @@ internal fun ConsoleScreen(
                     keyboardContextBoundary.invalidate()
                     if (controls.send(currentCoreDestination, request, keyboardLayout)) {
                         quickOpen = false
+                        HostClipboard.entries.firstOrNull { it.request == request }?.let {
+                            val message = context.getString(R.string.host_shortcut_sent, it.request.sequence.label)
+                            android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                        }
                         if (request is DesktopRequest.Search && !minimal) keyboardVisible = true
                     } else {
                         android.widget.Toast.makeText(context, R.string.quick_unavailable, android.widget.Toast.LENGTH_SHORT).show()
@@ -2393,16 +2398,24 @@ private fun ConsoleQuickActions(
                 modifier = Modifier.quickOpenOnHold(state.desktop, session.sessionGeneration),
             )
             if (showClipboard) {
-                ConsoleQuickAction(
-                    icon = if (pasteProgress == null) Icons.Default.ContentPaste else Icons.Default.Close,
-                    visibleLabel = clipboardLabel.takeIf { showLabels },
-                    actionDescription = clipboardActionDescription,
-                    enabled = pasteProgress != null || session.connection.isSessionUsable,
-                    selected = pasteProgress != null,
-                    progress = clipboardProgress?.let { progress -> { progress.value } },
-                    onClick = state.onClipboard,
-                    tag = "console-clipboard-action",
-                )
+                ClipboardGestures(
+                    state.desktop.takeIf { pasteProgress == null },
+                    state.correctionContextKey,
+                    session.videoSurfaceGeneration,
+                    movableToolbar = state.viewNavigationVisible,
+                ) { gestures ->
+                    ConsoleQuickAction(
+                        icon = if (pasteProgress == null) Icons.Default.ContentPaste else Icons.Default.Close,
+                        visibleLabel = clipboardLabel.takeIf { showLabels },
+                        actionDescription = clipboardActionDescription,
+                        enabled = pasteProgress != null || session.connection.isSessionUsable,
+                        selected = pasteProgress != null,
+                        progress = clipboardProgress?.let { progress -> { progress.value } },
+                        onClick = state.onClipboard,
+                        tag = "console-clipboard-action",
+                        modifier = gestures,
+                    )
+                }
             }
             ConsoleQuickAction(
                 icon = Icons.Default.Settings,
@@ -3012,6 +3025,19 @@ private fun ConsoleControlContent(
             onClipboard,
             enabled = session.connection.isSessionUsable || pasteProgress != null,
         )
+        if (desktop != null && pasteProgress == null) {
+            HostClipboard.entries.forEach { action ->
+                SheetAction(
+                    if (action == HostClipboard.Copy) Icons.Default.ContentCopy else Icons.Default.ContentPaste,
+                    stringResource(action.label),
+                    onClick = {
+                        onClose()
+                        desktop.send(action.request)
+                    },
+                    enabled = desktop.enabled,
+                )
+            }
+        }
         PointerModeChoices(
             selected = pointerMode,
             captureEnabled = session.connection.isSessionUsable,

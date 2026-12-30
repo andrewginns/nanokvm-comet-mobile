@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="host_copy">Host copy · Ctrl+C</string>
+    <string name="host_paste">Host paste · Ctrl+V</string>
+    <string name="host_clipboard_hint">↑ Swipe to copy · Hold to paste</string>
+    <string name="host_copy_hint">↑ Swipe up to copy</string>
+    <string name="host_shortcut_sent">%1$s sent</string>
     <!-- Console chrome and connection state -->
     <string name="console_show_keyboard">Show keyboard</string>
     <string name="console_hide_keyboard">Hide keyboard</string>
