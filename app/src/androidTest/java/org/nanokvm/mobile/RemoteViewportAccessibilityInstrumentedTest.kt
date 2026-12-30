@@ -139,6 +139,54 @@ class RemoteViewportAccessibilityInstrumentedTest {
         assertTrue(input.verticalScrollSteps.isEmpty())
     }
 
+    @Test
+    fun joystickAppearsBeforeMotionAndScalesHeldSpeedWithoutLifting() = withScrollPad {
+        val pad = composeRule.onNodeWithTag("remote-scroll-pad")
+        val stick = composeRule.onNodeWithTag("scroll-joystick")
+        stick.assertDoesNotExist()
+        pad.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout() + 300L)
+        stick.assertExists()
+        assertTrue(input.verticalScrollSteps.isEmpty())
+
+        fun stepsWhileStill(): Int {
+            val before = input.verticalScrollSteps.size
+            composeRule.mainClock.advanceTimeBy(1000L)
+            return input.verticalScrollSteps.size - before
+        }
+
+        pad.performTouchInput { moveTo(Offset(centerX, height * 0.2f)) }
+        val slow = stepsWhileStill()
+        assertTrue("Expected a gentle sustained pull, got $slow", slow in 2..7)
+        // A stationary finger well outside the pad must keep sending wheel steps.
+        pad.performTouchInput { moveTo(Offset(centerX, -height * 1.5f)) }
+        val fast = stepsWhileStill()
+        val held = stepsWhileStill()
+        assertTrue("Expected acceleration, got $slow then $fast", fast >= 2 * slow)
+        assertTrue("Speed changed during a hold: $fast then $held", held in (fast - 1)..(fast + 1))
+        pad.performTouchInput { moveTo(Offset(centerX, height * 0.2f)) }
+        val gentle = stepsWhileStill()
+        assertTrue("Expected deceleration, got $gentle", gentle in (slow - 1)..(slow + 1))
+        assertTrue(input.verticalScrollSteps.all { it == 1 })
+        assertTrue(input.horizontalScrollSteps.isEmpty())
+        pad.performTouchInput { up() }
+        assertEquals(0, stepsWhileStill())
+        stick.assertDoesNotExist()
+    }
+
+    @Test
+    fun releasingBeforeDraggingDismissesTheJoystickWithoutScrolling() = withScrollPad {
+        val pad = composeRule.onNodeWithTag("remote-scroll-pad")
+        pad.performTouchInput { down(center) }
+        composeRule.mainClock.advanceTimeBy(ViewConfiguration.getLongPressTimeout() + 300L)
+        composeRule.onNodeWithTag("scroll-joystick").assertExists()
+        pad.performTouchInput { up() }
+        composeRule.mainClock.advanceTimeBy(400L)
+        composeRule.onNodeWithTag("scroll-joystick").assertDoesNotExist()
+        assertTrue(input.verticalScrollSteps.isEmpty())
+        assertTrue(input.horizontalScrollSteps.isEmpty())
+    }
+
     private fun withScrollPad(block: () -> Unit) {
         renderViewport()
         composeRule.mainClock.autoAdvance = false

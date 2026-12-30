@@ -159,7 +159,7 @@
 
     <!-- Scroll settings -->
     <string name="console_scroll_settings_title">Scroll sensitivity</string>
-    <string name="console_scroll_settings_description">Adjust scrolling speed for the four-way pad and two-finger preview gestures. Left and right use Shift+wheel.\n\nFor continuous scrolling, long-press the pad, then drag up or down and hold. Return to where you started to pause, or lift to stop.</string>
+    <string name="console_scroll_settings_description">Adjust scrolling speed for the four-way pad and two-finger preview gestures. Left and right use Shift+wheel.\n\nHold the pad until the joystick appears. Pull up or down and hold still to keep scrolling. Pull farther to go faster, return to the center to pause, or lift to stop.</string>
     <string name="console_scroll_slower">Slower</string>
     <string name="console_scroll_faster">Faster</string>
     <string name="console_apply">Apply</string>

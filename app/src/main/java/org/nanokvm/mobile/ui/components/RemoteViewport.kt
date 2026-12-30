@@ -54,7 +54,6 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -80,6 +79,7 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -146,6 +146,7 @@ import org.nanokvm.mobile.ui.viewport.ViewportScaleMode
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 enum class PointerMode { Direct, Trackpad, Captured }
 
@@ -1176,6 +1177,7 @@ internal fun RemoteScrollPad(
     val scrollDownLabel = stringResource(R.string.console_scroll_remote_down)
     val scrollLeftLabel = stringResource(R.string.console_scroll_remote_left)
     val scrollRightLabel = stringResource(R.string.console_scroll_remote_right)
+    val stick = remember { ScrollJoystick() }
     val stepPixels = with(LocalDensity.current) { REMOTE_SCROLL_STEP_DP.dp.toPx() }
     val haptics = LocalHapticFeedback.current
     val currentInput by rememberUpdatedState(input)
@@ -1183,6 +1185,7 @@ internal fun RemoteScrollPad(
     Surface(
         modifier = modifier
             .testTag("remote-scroll-pad")
+            .onGloballyPositioned { stick.coordinates = it }
             .semantics {
                 contentDescription = scrollDescription
                 stateDescription = sensitivityDescription
@@ -1206,7 +1209,7 @@ internal fun RemoteScrollPad(
                 )
             }
             .pointerInput(inputGeneration, currentInput, normalizedSensitivity, stepPixels) {
-                detectScrollPadGestures(input, stepPixels, normalizedSensitivity) {
+                detectScrollPadGestures(input, stepPixels, normalizedSensitivity, stick) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                 }
             },
@@ -1216,13 +1219,7 @@ internal fun RemoteScrollPad(
         border = BorderStroke(1.dp, consoleColors.outline),
         tonalElevation = 0.dp,
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                Icons.Default.OpenWith,
-                contentDescription = null,
-                tint = consoleColors.active,
-            )
-        }
+        ScrollJoystickIndicator(stick)
     }
 }
 
@@ -1230,50 +1227,45 @@ private suspend fun PointerInputScope.detectScrollPadGestures(
     input: RemoteInputSink,
     stepPixels: Float,
     sensitivity: Float,
+    stick: ScrollJoystick,
     onLongPress: () -> Unit,
 ) = coroutineScope {
-    val repeatMillis = (SCROLL_REPEAT_MS / sensitivity).roundToInt().toLong()
     val holdMillis = viewConfiguration.longPressTimeoutMillis
     val slop = viewConfiguration.touchSlop
     awaitEachGesture {
         val down = awaitFirstDown()
+        val (upTravel, downTravel) = stick.travel(down.position.y, 64.dp.toPx(), 4.dp.toPx())
         var delta = Offset.Zero
+        var repeatJob: Job? = null
         val feedback = launch {
             delay(holdMillis)
+            stick.pull = 0f
             onLongPress()
         }
-        var change = try {
-            awaitTouchSlopOrCancellation(down.id) { pointer, overSlop ->
+        try {
+            var change = awaitTouchSlopOrCancellation(down.id) { pointer, overSlop ->
                 pointer.consume()
                 delta = overSlop
-            }
-        } finally {
+            } ?: return@awaitEachGesture
             feedback.cancel()
-        } ?: return@awaitEachGesture
-        if (change.id != down.id || currentEvent.changes.size != 1) return@awaitEachGesture
+            if (change.id != down.id || currentEvent.changes.size != 1) return@awaitEachGesture
 
-        // Decide once at drag start so a slow swipe never turns into auto-scroll mid-drag.
-        val offset = change.position - down.position
-        val sustained = change.uptimeMillis - down.uptimeMillis >= holdMillis &&
-            abs(offset.y) >= abs(offset.x) * SCROLL_AXIS_DOMINANCE_RATIO
-        val accumulator = RemoteScrollAccumulator(stepPixels, sensitivity)
-        var direction = 0
-        var repeatJob: Job? = null
-        try {
+            // Lock the mode once. A slow swipe cannot turn into a held gesture mid-drag.
+            val offset = change.position - down.position
+            val held = stick.pull != null || change.uptimeMillis - down.uptimeMillis >= holdMillis
+            val sustained = held && abs(offset.x) < abs(offset.y) * SCROLL_AXIS_DOMINANCE_RATIO
+            stick.pull = if (sustained) 0f else null
+            val accumulator = RemoteScrollAccumulator(stepPixels, sensitivity)
             while (true) {
                 if (sustained) {
-                    val displacement = change.position.y - down.position.y
-                    // A smaller stop zone keeps minor finger jitter from restarting the timer.
-                    val next = when {
-                        displacement <= -slop -> 1
-                        displacement >= slop -> -1
-                        displacement * direction < -slop / 2 -> direction
-                        else -> 0
-                    }
-                    if (next != direction) {
+                    val dy = change.position.y - down.position.y
+                    val previous = stick.pull ?: 0f
+                    val pull = joystickPull(dy, previous, slop, if (dy < 0f) upTravel else downTravel)
+                    stick.pull = pull
+                    if (pull.sign != previous.sign) {
                         repeatJob?.cancel()
-                        direction = next
-                        repeatJob = if (next == 0) null else repeatScroll(input, next, repeatMillis)
+                        stick.phase = 0f
+                        repeatJob = if (pull == 0f) null else repeatScroll(input, stick, sensitivity)
                     }
                 } else {
                     val steps = accumulator.add(delta.x, delta.y)
@@ -1286,17 +1278,33 @@ private suspend fun PointerInputScope.detectScrollPadGestures(
                 change.consume()
             }
         } finally {
+            feedback.cancel()
             repeatJob?.cancel()
+            stick.pull = null
+            stick.phase = 0f
         }
     }
 }
 
-private fun CoroutineScope.repeatScroll(input: RemoteInputSink, direction: Int, intervalMillis: Long): Job {
+private fun CoroutineScope.repeatScroll(input: RemoteInputSink, stick: ScrollJoystick, sensitivity: Float): Job {
+    val direction = if (requireNotNull(stick.pull) < 0f) 1 else -1
     input.scrollWheel(direction)
     return launch {
+        // Integrate the live speed so adjusting the stick never restarts the repeat delay.
+        var last = withFrameNanos { it }
+        var pending = 0f
         while (true) {
-            delay(intervalMillis)
-            input.scrollWheel(direction)
+            val now = withFrameNanos { it }
+            val dt = (now - last).coerceAtMost(64_000_000L) / 1_000_000_000f
+            last = now
+            val speed = joystickStepsPerSecond(stick.pull ?: break, sensitivity)
+            stick.phase = (stick.phase + dt * (1f + speed / 10f)) % 1f
+            pending += speed * dt
+            if (pending >= 1f) {
+                input.scrollWheel(direction)
+                // Discard whole missed ticks after a stalled frame, retaining fractional travel.
+                pending %= 1f
+            }
         }
     }
 }
@@ -1622,7 +1630,6 @@ private fun viewNavigationPositionDescription(position: Float): String = when {
 
 private const val SCROLL_STEP_DP = 28
 private const val REMOTE_SCROLL_STEP_DP = 20
-private const val SCROLL_REPEAT_MS = 150L
 private const val SCROLL_AXIS_LOCK_FRACTION = 0.2f
 private const val SCROLL_AXIS_DOMINANCE_RATIO = 1.2f
 private const val REMOTE_SCROLL_PAD_WIDTH_DP = 56
