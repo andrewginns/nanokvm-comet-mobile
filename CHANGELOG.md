@@ -9,7 +9,7 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
-### Comet Mobile 0.1.22 (25)
+### NanoKVM Mobile 0.3.36 (46) and Comet Mobile 0.1.22 (25)
 
 - Double-tapping the dotted pan bar now zooms to the same level with the Android keyboard open or closed. Double-tap again or tap **Fit** to see the whole picture above the keyboard.
 - Opening the keyboard from **Controls** now waits for the console to regain focus if the sheet is still closing.
