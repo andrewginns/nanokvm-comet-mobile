@@ -9,6 +9,11 @@ releases record the exact tag, APK and build that shipped.
 
 ## Unreleased
 
+### Comet Mobile 0.1.22 (25)
+
+- Double-tapping the dotted pan bar now zooms to the same level with the Android keyboard open or closed. Double-tap again or tap **Fit** to see the whole picture above the keyboard.
+- Opening the keyboard from **Controls** now waits for the console to regain focus if the sheet is still closing.
+
 ### NanoKVM Mobile 0.3.35 (45) and Comet Mobile 0.1.21 (24)
 
 - Hold the floating scroll pad to turn it into a joystick. Pull up or down and keep your finger still to scroll continuously. Pull farther to speed up, ease back to slow down, return to the center to pause, or cross it to reverse. Lift to stop.
