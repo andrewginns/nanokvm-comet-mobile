@@ -103,7 +103,7 @@ In either app, the teal toolbar works with the phone keyboard open or closed. Ta
 
 The keys stay visible when you hide the pan bar. They pause while the app types clipboard text. On narrow screens, choose **Controls → Type phone clipboard** to open the clipboard editor.
 
-Opening the keyboard keeps your zoom level. Tap **Fit** to see the whole picture above the keyboard. Double-tap the dotted pan bar to zoom in. Double-tap again to fit the whole picture. Adjust **Double-tap zoom** in Settings or the console controls.
+Opening the Android keyboard keeps your zoom level. Double-tap the dotted pan bar to zoom in to the same level whether the keyboard is open or closed. Double-tap again or tap **Fit** to see the whole picture in the available space. Adjust **Double-tap zoom** in Settings or the console controls.
 
 ### Copy and paste on the host
 

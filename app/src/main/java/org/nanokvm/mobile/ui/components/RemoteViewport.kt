@@ -171,6 +171,7 @@ fun RemoteViewport(
     inputEnabled: Boolean = true,
     viewNavigationVisible: Boolean = false,
     keyboardVisible: Boolean = false,
+    unobscuredHeight: Float? = null,
     viewportCommand: ViewportCommand? = null,
     scrollSensitivity: Float = DEFAULT_SCROLL_SENSITIVITY,
     quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
@@ -197,13 +198,18 @@ fun RemoteViewport(
                 remoteWidth = remoteWidth,
                 remoteHeight = remoteHeight,
                 viewport = localSize.toViewportSize(),
-            ),
+            ).copy(unobscuredHeight = unobscuredHeight),
         )
     }
     LaunchedEffect(remoteWidth, remoteHeight, quickZoomPercent) {
         val current = transformState.value
         if (current.quickZoomPercent != quickZoomPercent) {
-            transformState.value = current.withViewportPreservingCenter(current.viewport, quickZoomPercent)
+            transformState.value = current.withViewportPreservingCenter(
+                current.viewport,
+                quickZoomPercent,
+                keyboardVisible = keyboardVisible,
+                unobscuredHeight = unobscuredHeight,
+            )
         }
         onZoomChanged(transformState.value.zoom)
         onViewportScaleChanged(
@@ -460,6 +466,7 @@ fun RemoteViewport(
                         var resized = transformState.value.withViewportPreservingCenter(
                             size.toViewportSize(),
                             keyboardVisible = keyboardVisible || imeInsets.getBottom(density) > 0,
+                            unobscuredHeight = unobscuredHeight,
                         )
                         if (keyboardVisible && keyboardFramingActive) {
                             lastDirectAnchor?.let { anchor ->
@@ -794,6 +801,7 @@ private fun viewportTransformStateSaver(
             state.value.viewport.height,
             state.value.quickZoomPercent.toFloat(),
             state.value.keyboardScale ?: 0f,
+            state.value.unobscuredHeight ?: 0f,
         )
     },
     restore = { values ->
@@ -817,6 +825,7 @@ private fun viewportTransformStateSaver(
                     .takeIf { it.isFinite() && it > 0f }
                     ?: fitted.fitScale,
                 keyboardScale = values.getOrNull(7)?.takeIf { it.isFinite() && it > 0f },
+                unobscuredHeight = values.getOrNull(8)?.takeIf { it.isFinite() && it > 0f },
                 quickZoomPercent = values.getOrNull(6)?.toInt() ?: DEFAULT_QUICK_ZOOM_PERCENT,
                 pan = FloatPoint(
                     values.getOrElse(2) { 0f }.finiteOrZero(),

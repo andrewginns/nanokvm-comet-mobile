@@ -1,6 +1,7 @@
 package org.nanokvm.mobile.ui.viewport
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -35,6 +36,64 @@ class ViewportTransformTest {
         val closed = zoomed.withViewportPreservingCenter(start.viewport)
         assertEquals(start.contentScale * 1.25f, closed.contentScale, 0.001f)
         assertEquals(start.contentScale, closed.fit().contentScale, 0f)
+    }
+
+    @Test
+    fun `quick zoom while typing matches zoom before opening the keyboard even after Fit`() {
+        val start = ViewportTransform.fit(1920, 1200, FloatSize(1080f, 2200f))
+        val accessory = start.withViewportPreservingCenter(FloatSize(1080f, 2040f), keyboardVisible = true)
+        val typing = accessory.withViewportPreservingCenter(FloatSize(1080f, 1000f), keyboardVisible = true)
+        val expected = start.toggleQuickZoom().contentScale
+        val zoomed = typing.toggleQuickZoom(bottomInset = 220f)
+
+        assertEquals(expected, zoomed.contentScale, 0f)
+        assertEquals(FloatPoint(0f, 0f), zoomed.pan)
+        val refitted = zoomed.toggleQuickZoom()
+        assertEquals(typing.fitScale, refitted.contentScale, 0f)
+        assertEquals(expected, refitted.toggleQuickZoom().contentScale, 0f)
+        assertEquals(expected, zoomed.withViewportPreservingCenter(start.viewport).contentScale, 0f)
+    }
+
+    @Test
+    fun `a short keyboard viewport still offers the original landscape zoom from held Fit`() {
+        val start = ViewportTransform.fit(1920, 1080, FloatSize(1200f, 600f))
+        val typing = start.withViewportPreservingCenter(FloatSize(1200f, 240f), keyboardVisible = true)
+
+        assertFalse(typing.quickZoomReturnsToFit)
+        val zoomed = typing.toggleQuickZoom()
+        assertEquals(start.toggleQuickZoom().contentScale, zoomed.contentScale, 0f)
+        assertEquals(typing.fitScale, zoomed.toggleQuickZoom().contentScale, 0f)
+        assertEquals(zoomed.contentScale, typing.fit().toggleQuickZoom().contentScale, 0f)
+    }
+
+    @Test
+    fun `quick zoom remembers the full height across manual zoom and preset edits only while typing`() {
+        val start = ViewportTransform.fit(1920, 1200, FloatSize(1080f, 2200f)).copy(quickZoomPercent = 85)
+        val typing = start.actualSize().withViewportPreservingCenter(FloatSize(1080f, 960f), keyboardVisible = true)
+        val manual = typing.zoomBy(1.1f, FloatPoint(540f, 480f))
+        val zoomed = manual.toggleQuickZoom()
+        assertEquals(1870f, zoomed.contentRect.height, 0.01f)
+
+        val changed = zoomed.withViewportPreservingCenter(typing.viewport, quickZoomPercent = 70, keyboardVisible = true)
+        assertEquals(1540f, changed.contentRect.height, 0.01f)
+        val rotated = changed.withViewportPreservingCenter(FloatSize(1200f, 600f), keyboardVisible = true)
+        assertEquals(1.5f, rotated.zoom, 0.001f)
+        val resized = changed.withViewportPreservingCenter(FloatSize(1080f, 1800f))
+        assertEquals(1260f, resized.contentRect.height, 0.01f)
+    }
+
+    @Test
+    fun `opening the keyboard from a smaller controls preview restores the full quick zoom`() {
+        val full = ViewportTransform.fit(1920, 1080, FloatSize(1080f, 2200f)).toggleQuickZoom()
+        val controls = full.withViewportPreservingCenter(FloatSize(1080f, 608f))
+        val typing = controls.withViewportPreservingCenter(
+            FloatSize(1080f, 1200f),
+            keyboardVisible = true,
+            unobscuredHeight = full.viewport.height,
+        )
+
+        assertEquals(full.contentScale, typing.contentScale, 0f)
+        assertEquals(full.contentScale, typing.fit().toggleQuickZoom().contentScale, 0f)
     }
 
     @Test

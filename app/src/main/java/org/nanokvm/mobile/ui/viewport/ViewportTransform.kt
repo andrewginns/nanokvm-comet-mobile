@@ -42,8 +42,8 @@ enum class ViewportScaleMode {
  *
  * Fit is recomputed for each viewport, ActualSize maps one remote pixel to one local pixel, and
  * Custom stores an absolute source-pixel-to-local-pixel scale. Keeping Custom absolute prevents a
- * window resize from silently changing the user's selected scale. QuickZoom follows the
- * visible height across window changes until a manual pinch switches back to Custom.
+ * window resize from silently changing the user's selected scale. QuickZoom uses the height of
+ * the viewport without the keyboard, even when selected while typing.
  */
 data class ViewportTransform(
     val remoteWidth: Int,
@@ -54,24 +54,28 @@ data class ViewportTransform(
     val pan: FloatPoint = FloatPoint(0f, 0f),
     val quickZoomPercent: Int = DEFAULT_QUICK_ZOOM_PERCENT,
     val keyboardScale: Float? = null,
+    val unobscuredHeight: Float? = null,
 ) {
-    val fitScale: Float
-        get() = min(
-            viewport.width / max(1, remoteWidth),
-            viewport.height / max(1, remoteHeight),
-        ).takeIf { it.isFinite() && it > 0f } ?: 1f
+    val fitScale: Float get() = fitScaleForHeight(viewport.height)
+
+    private fun fitScaleForHeight(height: Float): Float = min(
+        viewport.width / max(1, remoteWidth),
+        height / max(1, remoteHeight),
+    ).takeIf { it.isFinite() && it > 0f } ?: 1f
 
     val minimumCustomScale: Float get() = min(fitScale, ACTUAL_SIZE_SCALE)
 
-    val maximumCustomScale: Float get() = max(
-        fitScale * MAX_FIT_RELATIVE_ZOOM,
+    val maximumCustomScale: Float get() = maximumScaleForFit(fitScale)
+
+    private fun maximumScaleForFit(fit: Float): Float = max(
+        fit * MAX_FIT_RELATIVE_ZOOM,
         ACTUAL_SIZE_SCALE * MAX_ACTUAL_RELATIVE_ZOOM,
     )
 
     val contentScale: Float
         get() = when (scaleMode) {
             ViewportScaleMode.Fit -> keyboardScale ?: fitScale
-            ViewportScaleMode.QuickZoom -> keyboardScale ?: quickZoomScale
+            ViewportScaleMode.QuickZoom -> quickZoomScale
             ViewportScaleMode.ActualSize -> ACTUAL_SIZE_SCALE
             ViewportScaleMode.Custom -> customScale.takeIf { it.isFinite() && it > 0f }
                 ?: ACTUAL_SIZE_SCALE
@@ -79,9 +83,11 @@ data class ViewportTransform(
 
     private val quickZoomScale: Float
         get() {
-            val target = viewport.height * normalizeQuickZoomPercent(quickZoomPercent) / 100f / remoteHeight
+            val height = unobscuredHeight ?: viewport.height
+            val fit = fitScaleForHeight(height)
+            val target = height * normalizeQuickZoomPercent(quickZoomPercent) / 100f / remoteHeight
             // A height-bound landscape frame already fills the target. Still offer a useful zoom-in.
-            return if ((target - fitScale) * remoteHeight > 1f) min(target, maximumCustomScale) else fitScale * 1.5f
+            return if ((target - fit) * remoteHeight > 1f) min(target, maximumScaleForFit(fit)) else fit * 1.5f
         }
 
     val quickZoomReturnsToFit: Boolean get() = scaleMode == ViewportScaleMode.QuickZoom || contentScale >= quickZoomScale
@@ -94,7 +100,7 @@ data class ViewportTransform(
         return copy(
             scaleMode = ViewportScaleMode.QuickZoom,
             keyboardScale = null,
-            pan = FloatPoint(0f, shift.coerceIn(-margin, margin)),
+            pan = FloatPoint(0f, if (margin > 0f) shift.coerceIn(-margin, margin) else 0f),
         ).clampPan()
     }
 
@@ -160,17 +166,23 @@ data class ViewportTransform(
         size: FloatSize,
         quickZoomPercent: Int = this.quickZoomPercent,
         keyboardVisible: Boolean = false,
+        unobscuredHeight: Float? = null,
     ): ViewportTransform {
         val oldCentre = FloatPoint(viewport.width / 2f, viewport.height / 2f)
         // The accessory row and IME change height in separate layout passes.
-        // Preserve adaptive scales while typing, but refit on rotation or preset changes.
-        val holdScale = keyboardVisible && size.width == viewport.width &&
-            quickZoomPercent == this.quickZoomPercent &&
-            (scaleMode == ViewportScaleMode.Fit || scaleMode == ViewportScaleMode.QuickZoom)
+        // Keep the original height for future double-taps, even after an explicit Fit.
+        val sameWidth = size.width == viewport.width
+        val holdFit = keyboardVisible && sameWidth && scaleMode == ViewportScaleMode.Fit
         val resized = copy(
             viewport = size,
             quickZoomPercent = quickZoomPercent,
-            keyboardScale = if (holdScale) contentScale else null,
+            keyboardScale = if (holdFit) contentScale else null,
+            unobscuredHeight = when {
+                !keyboardVisible -> null
+                unobscuredHeight != null -> unobscuredHeight
+                sameWidth -> this.unobscuredHeight ?: viewport.height
+                else -> null
+            },
         )
         val remoteCentre = screenToRemote(oldCentre) ?: return resized.clampPan()
         val scale = resized.contentScale

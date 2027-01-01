@@ -3093,6 +3093,59 @@ class ConsoleScreenInstrumentedTest {
     }
 
     @Test
+    fun panBarZoomMatchesWithAndWithoutTheAndroidKeyboard() = assertPanBarZoomWhileTyping {
+        composeRule.onNodeWithContentDescription("Show keyboard").performClick()
+    }
+
+    @Test
+    fun panBarZoomMatchesAfterOpeningTheKeyboardFromControls() = assertPanBarZoomWhileTyping {
+        composeRule.onNodeWithTag("console-controls-action").performClick()
+        composeRule.onNodeWithContentDescription("Show keyboard").performScrollTo().performClick()
+    }
+
+    private fun assertPanBarZoomWhileTyping(showKeyboard: () -> Unit) {
+        // Very short windows intentionally hide the pan bar while typing.
+        val config = composeRule.activity.resources.configuration
+        val window = if (config.screenHeightDp < 600) DpSize(1280.dp, 960.dp) else null
+        renderConsole(virtualWindow = window)
+        composeRule.waitUntil(timeoutMillis = 5_000) { backend.attachSurfaceCalls >= 1 }
+        val preview = composeRule.onNodeWithTag("remote-preview")
+        val bar = composeRule.onNodeWithTag("view-navigation-pad")
+        fun doubleTap() = bar.performTouchInput {
+            advanceEventTime(500)
+            doubleClick()
+        }
+        // The texture matrix scales the resized preview, so compare rendered pixels.
+        fun videoHeight() = preview.fetchSemanticsNode().size.height * captureTextureTransform()[Matrix.MSCALE_Y]
+
+        val fullHeight = preview.fetchSemanticsNode().boundsInRoot.height
+        val fitted = videoHeight()
+        doubleTap()
+        val zoomed = videoHeight()
+        assertTrue(zoomed > fitted)
+        doubleTap()
+        assertEquals(fitted, videoHeight(), 1f)
+
+        showKeyboard()
+        waitForBottomDockedViewPanelAndStablePreview(fullHeight)
+        val inputCount = backend.remoteInputCallCount
+        doubleTap()
+        assertEquals("The same remote pixels must have the same size while typing", zoomed, videoHeight(), 1f)
+        doubleTap()
+        val availableHeight = preview.fetchSemanticsNode().size.height.toFloat()
+        assertEquals(minOf(fitted, availableHeight), videoHeight(), 1f)
+        doubleTap()
+        assertEquals(zoomed, videoHeight(), 1f)
+        assertEquals(inputCount, backend.remoteInputCallCount)
+        composeRule.onNodeWithContentDescription("Hide native keyboard").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            kotlin.math.abs(preview.fetchSemanticsNode().boundsInRoot.height - fullHeight) <= 1f
+        }
+        assertEquals(zoomed, videoHeight(), 1f)
+        assertEquals(1, backend.attachSurfaceCalls)
+    }
+
+    @Test
     fun quickZoomMovesTheAttachedTextureAndFitsAgainWithoutSendingInput() {
         val percent = mutableIntStateOf(78)
         composeRule.setContent {

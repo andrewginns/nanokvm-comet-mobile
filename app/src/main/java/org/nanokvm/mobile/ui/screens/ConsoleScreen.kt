@@ -21,15 +21,20 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -1005,6 +1010,14 @@ internal fun ConsoleScreen(
             reserveCompactVideo || dockTabletopTools
         // Measure after IME insets. The bottom half of a tabletop fold has its own toolbar.
         val typing = !minimal && keyboardVisible && session.connection.isSessionUsable
+        // The previous preview can already be shortened by the controls sheet. Use the
+        // whole video pane, adding back only the space the IME took from safe drawing.
+        val unobscuredHeight = if (typing) {
+            val bars = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+            val imeHeight = WindowInsets.ime.exclude(bars).getBottom(density)
+            val paneHeight = with(density) { tabletopHinge?.first?.roundToPx() }
+            (paneHeight ?: (constraints.maxHeight + imeHeight)).toFloat()
+        } else null
         val compactTyping = typing && !dockTabletopTools && availableHeight < 220.dp
         var extraKeysExpanded by remember(compactTyping) { mutableStateOf(false) }
         val consoleContentState = ConsoleContentState(
@@ -1025,6 +1038,7 @@ internal fun ConsoleScreen(
             speaker = speaker,
             desktop = desktop,
             keyboardVisible = typing,
+            unobscuredHeight = unobscuredHeight,
             compactTyping = compactTyping,
             iconOnlyExtraKeys = compactTyping && (availableWidth < 528.dp || density.fontScale > 1.2f),
             extraKeysExpanded = extraKeysExpanded,
@@ -1774,6 +1788,7 @@ private data class ConsoleContentState(
     val speaker: SpeakerAction?,
     val desktop: DesktopTools?,
     val keyboardVisible: Boolean,
+    val unobscuredHeight: Float?,
     val compactTyping: Boolean,
     val iconOnlyExtraKeys: Boolean,
     val extraKeysExpanded: Boolean,
@@ -1818,6 +1833,7 @@ private fun ConsoleMainContent(
         microphone = state.microphone,
         desktop = state.desktop,
         keyboardVisible = state.keyboardVisible,
+        unobscuredHeight = state.unobscuredHeight,
         compactTyping = state.compactTyping,
         extraKeysExpanded = state.extraKeysExpanded,
         viewNavigationVisible = state.viewNavigationVisible,
@@ -1850,6 +1866,7 @@ private fun ConsoleBody(
     microphone: MicrophoneAction?,
     desktop: DesktopTools?,
     keyboardVisible: Boolean,
+    unobscuredHeight: Float?,
     compactTyping: Boolean,
     extraKeysExpanded: Boolean,
     viewNavigationVisible: Boolean,
@@ -1896,6 +1913,7 @@ private fun ConsoleBody(
                 showPanBarInstructions = showPanBarInstructions,
                 viewNavigationVisible = viewNavigationVisible,
                 keyboardVisible = keyboardVisible,
+                unobscuredHeight = unobscuredHeight,
                 viewportCommand = viewportCommand,
                 navigationSignal = microphone?.meter?.let { meter ->
                     @Composable { MicrophoneWaveform(meter, Modifier.fillMaxWidth().height(42.dp)) }

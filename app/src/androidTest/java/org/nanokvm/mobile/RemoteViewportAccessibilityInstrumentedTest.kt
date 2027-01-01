@@ -254,6 +254,7 @@ class RemoteViewportAccessibilityInstrumentedTest {
     fun panBarDoubleTapAndDoubleClickToggleHeightPresetWithoutSendingInput() {
         val restoration = StateRestorationTester(composeRule)
         val percent = mutableIntStateOf(78)
+        val typing = mutableStateOf(false)
         var mode = ViewportScaleMode.Fit
         var scale = 0f
         restoration.setContent {
@@ -268,7 +269,8 @@ class RemoteViewportAccessibilityInstrumentedTest {
                     fitRequest = 0,
                     viewNavigationVisible = true,
                     quickZoomPercent = percent.intValue,
-                    modifier = Modifier.requiredSize(320.dp, 340.dp),
+                    keyboardVisible = typing.value,
+                    modifier = Modifier.requiredSize(320.dp, if (typing.value) 240.dp else 340.dp),
                     onViewportScaleChanged = { nextMode, nextScale -> mode = nextMode; scale = nextScale },
                 )
             }
@@ -295,11 +297,16 @@ class RemoteViewportAccessibilityInstrumentedTest {
         composeRule.runOnIdle {
             assertEquals(ViewportScaleMode.Fit, mode)
             assertEquals(fit, scale, 0.001f)
+            typing.value = true
         }
+        // Restore while the keyboard occupies part of the viewport, then zoom from Fit.
+        composeRule.waitForIdle()
+        restoration.emulateSavedInstanceStateRestore()
         // Screen readers activate the equivalent labelled action without a raw two-tap gesture.
         pad.performSemanticsAction(SemanticsActions.OnClick)
         composeRule.runOnIdle {
             assertEquals(ViewportScaleMode.QuickZoom, mode)
+            assertEquals(height * 0.9f, scale * 1200, 1f)
             assertTrue(input.absoluteMoves.isEmpty())
             assertTrue(input.relativeMoves.isEmpty())
             assertTrue(input.mouseButtonEvents.isEmpty())
