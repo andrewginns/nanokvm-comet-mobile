@@ -54,6 +54,7 @@ internal class NativeImeView(context: Context) : EditText(context), ToolbarKeyTa
     private val inputMethod by lazy { context.getSystemService(InputMethodManager::class.java) }
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var keepImeFocus = false
+    private var showWhenWindowFocused = false
     private var connection: KeyboardConnection? = null
     override var editContext = RemoteTextEditContext()
         private set
@@ -95,6 +96,7 @@ internal class NativeImeView(context: Context) : EditText(context), ToolbarKeyTa
     fun setImeActive(active: Boolean) {
         if (keepImeFocus == active) return
         keepImeFocus = active
+        showWhenWindowFocused = false
         removeCallbacks(restoreIme)
         if (active) {
             scheduleImeRestore()
@@ -143,8 +145,16 @@ internal class NativeImeView(context: Context) : EditText(context), ToolbarKeyTa
         postDelayed(restoreIme, 250L)
     }
 
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus && showWhenWindowFocused) scheduleImeRestore()
+    }
+
     private fun restoreImeFocus() {
         if (!keepImeFocus || !isAttachedToWindow) return
+        // Controls can still own window focus when both posted show requests run.
+        showWhenWindowFocused = !hasWindowFocus()
+        if (showWhenWindowFocused) return
         if (!hasFocus()) requestFocus()
         // Showing the same served view can reuse the connection retired when we hid it.
         // Renew it without disturbing a live connection's composition on later focus restores.

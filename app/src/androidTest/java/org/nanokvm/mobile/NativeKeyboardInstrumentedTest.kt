@@ -1,6 +1,7 @@
 package org.nanokvm.mobile
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Dialog
 import android.graphics.Rect
 import android.os.SystemClock
 import android.provider.Settings
@@ -615,6 +616,25 @@ class NativeKeyboardInstrumentedTest {
     }
 
     @Test
+    fun keyboardRequestSurvivesAClosingDialogKeepingWindowFocus() {
+        visible.value = false
+        renderKeyboard()
+        val dialog = composeRule.runOnIdle { Dialog(composeRule.activity).apply { show() } }
+        try {
+            composeRule.waitUntil(timeoutMillis = 5_000) { dialog.window?.decorView?.hasWindowFocus() == true }
+            composeRule.runOnIdle { visible.value = true }
+            composeRule.waitForIdle()
+            // Model a sheet that keeps focus beyond the editor's 250 ms retry.
+            SystemClock.sleep(350L)
+        } finally {
+            composeRule.runOnIdle { dialog.dismiss() }
+        }
+        awaitEditor()
+        awaitInstalledKeyboardReady()
+        composeRule.runOnIdle { assertTrue(sink.remoteText.value.isEmpty()) }
+    }
+
+    @Test
     fun gboardShiftTypesAnUppercaseLetterInMixedCaseText() = withInstalledGboard {
         renderKeyboard()
         awaitInstalledKeyboardReady()
@@ -858,7 +878,7 @@ class NativeKeyboardInstrumentedTest {
                 }
             }
         }
-        awaitEditor()
+        if (visible.value) awaitEditor()
     }
 
     private fun awaitEditor() {
